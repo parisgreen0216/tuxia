@@ -1,53 +1,64 @@
 # 图匣 · Page Image Folders
 
-把网页上的图片收进文件夹。按用途、格式或尺寸整理，再打包下载。
+图匣是一个面向 Windows 的网页图片采集、筛选与下载桌面工具。
 
-![图匣](https://img.shields.io/badge/图匣-Page%20Image%20Folders-black)
+当前版本是第一阶段桌面基线：原有网页界面运行在 Electron 主窗口中，继续保留现有静态 HTML 抓取、缩略图筛选和 ZIP 下载能力。
 
-## 功能
+## 当前能力
 
-- 粘贴任意网页地址，自动收集页面中的图片
-- 支持 `<img>`、`srcset`、懒加载属性、`background-image`、`og:image` 等
-- **按格式**整理（PNG / JPG / WebP / GIF / SVG …）
-- **按尺寸**整理（超大 / 大 / 中 / 小 / 极小）
-- **按用途**整理（内容图片 / Logo / 图标）
-- 勾选需要的图片，一键打包成 ZIP 下载
-- 纯前端运行，无需安装
+- 输入网页地址，通过当前 AllOrigins 方式读取静态 HTML
+- 提取 `<img>`、`srcset`、部分懒加载地址、页面元信息和行内背景图
+- 显示缩略图并按格式筛选
+- 手动勾选图片，筛选和重新渲染不会丢失选择状态
+- 使用 JSZip 和 FileSaver 打包下载
 
-## 使用
+> 动态网页、原图识别、内置浏览器、拖动排序和 Windows 文件夹直存不属于当前阶段。
 
-直接打开 [在线演示](https://parisgreen0216.github.io/tuxia/) 或本地打开 `index.html`。
+## 开发环境
 
-1. 粘贴网页地址（例如 `wikipedia.org`）
-2. 点击「开始收图」
-3. 在结果页按需筛选、勾选
-4. 点击「打包下载」
+- Windows
+- Node.js 22.12 或更高版本
+- Electron 44.2.0
 
-> 部分网站用 JavaScript 动态加载图片，只能收到写在 HTML 里的图。跨域限制也可能导致部分图片无法预览或下载。
-
-## 本地运行
+安装依赖：
 
 ```bash
-# 任意静态服务器即可
-npx serve .
-# 或
-python -m http.server 8080
+npm install
 ```
 
-## 技术
+启动桌面应用：
 
-- 纯 HTML / CSS / JavaScript
-- [JSZip](https://stuk.github.io/jszip/) + FileSaver 打包下载
-- 使用 [allorigins](https://allorigins.win) 作为 CORS 代理（可选）
+```bash
+npm start
+```
+
+运行基础测试：
+
+```bash
+npm test
+```
 
 ## 项目结构
 
-```
+```text
 tuxia/
-├── index.html    # 页面
-├── style.css     # 样式
-├── app.js        # 逻辑
-└── README.md
+├── src/
+│   ├── main/
+│   │   ├── main.cjs          # Electron 主进程与窗口
+│   │   └── preload.cjs       # 主进程与渲染进程的安全边界
+│   └── renderer/
+│       ├── app.js            # 渲染进程流程编排
+│       ├── collector.js      # 网页读取与图片地址采集
+│       ├── downloader.js     # 当前 ZIP 下载逻辑
+│       ├── image-model.js    # 统一图片数据模型
+│       ├── image-queue.js    # 图片队列、选择和顺序状态
+│       ├── ui.js             # 页面渲染与交互
+│       └── url-utils.js      # URL 纯逻辑
+├── test/                     # Node 内置测试
+├── app.js                    # 渲染进程入口
+├── index.html                # 现有 UI 结构
+├── style.css                 # 现有视觉基准
+└── package.json
 ```
 
 ## License
