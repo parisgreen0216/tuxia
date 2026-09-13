@@ -1,7 +1,20 @@
-const { contextBridge } = require("electron");
+const { contextBridge, ipcRenderer } = require("electron");
 
-contextBridge.exposeInMainWorld("tuxiaDesktop", Object.freeze({
+const api = {
   isDesktop: true,
   platform: process.platform,
-  electronVersion: process.versions.electron
-}));
+  electronVersion: process.versions.electron,
+  getDownloadDirectory: () => ipcRenderer.invoke("folders:get-current"),
+  chooseDownloadDirectory: () => ipcRenderer.invoke("folders:choose"),
+  startDownload: (payload) => ipcRenderer.invoke("downloads:start", payload),
+  resolveDownloadFailures: (payload) => ipcRenderer.invoke("downloads:resolve-failures", payload),
+  retryDownloadFailures: (payload) => ipcRenderer.invoke("downloads:retry-failures", payload),
+  openDownloadDirectory: () => ipcRenderer.invoke("folders:open-current"),
+  onDownloadProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on("downloads:progress", listener);
+    return () => ipcRenderer.removeListener("downloads:progress", listener);
+  }
+};
+
+contextBridge.exposeInMainWorld("tuxiaDesktop", Object.freeze(api));

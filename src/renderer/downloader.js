@@ -1,33 +1,35 @@
-import { IMAGE_STATUS } from "./image-model.js";
-
-function createZipFilename(item, index) {
-  const extension = item.format.toLowerCase();
-  return `${String(index + 1).padStart(2, "0")}-${extension}.${extension}`;
+function desktopApi() {
+  if (!window.tuxiaDesktop?.isDesktop) throw new Error("本地下载只能在图匣桌面版中使用");
+  return window.tuxiaDesktop;
 }
-export async function downloadImagesAsZip(items, options = {}) {
-  if (!items.length) return;
 
-  const ZipConstructor = options.ZipConstructor ?? window.JSZip;
-  const saveFile = options.saveFile ?? window.saveAs;
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const onStatus = options.onStatus ?? (() => {});
+export function getDownloadDirectory() {
+  return desktopApi().getDownloadDirectory();
+}
 
-  if (!ZipConstructor || !saveFile) throw new Error("下载组件未加载");
+export function chooseDownloadDirectory() {
+  return desktopApi().chooseDownloadDirectory();
+}
 
-  const zip = new ZipConstructor();
+export function startFolderDownload(items, startNumber) {
+  return desktopApi().startDownload({
+    startNumber,
+    items: items.map(({ id, url, format, order }) => ({ id, url, format, order }))
+  });
+}
 
-  for (const [index, item] of items.entries()) {
-    onStatus(item.id, IMAGE_STATUS.DOWNLOADING);
+export function resolveDownloadFailures(jobId, preserveGaps) {
+  return desktopApi().resolveDownloadFailures({ jobId, preserveGaps });
+}
 
-    try {
-      const blob = await (await fetchImpl(item.url)).blob();
-      zip.file(createZipFilename(item, index), blob);
-      onStatus(item.id, IMAGE_STATUS.DOWNLOADED);
-    } catch (error) {
-      onStatus(item.id, IMAGE_STATUS.FAILED, error?.message || "下载失败");
-    }
-  }
+export function retryDownloadFailures(jobId) {
+  return desktopApi().retryDownloadFailures({ jobId });
+}
 
-  const blob = await zip.generateAsync({ type: "blob" });
-  saveFile(blob, "tuxia-images.zip");
+export function openDownloadDirectory() {
+  return desktopApi().openDownloadDirectory();
+}
+
+export function onDownloadProgress(callback) {
+  return desktopApi().onDownloadProgress(callback);
 }

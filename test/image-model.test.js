@@ -17,7 +17,7 @@ test("创建统一图片条目并填充第一阶段默认字段", () => {
     width: null,
     height: null,
     format: "WEBP",
-    selected: false,
+    selected: true,
     order: 3,
     originalConfidence: ORIGINAL_CONFIDENCE.UNKNOWN,
     mayNotBeOriginal: true,

@@ -5,9 +5,9 @@ import { ImageQueue } from "../src/renderer/image-queue.js";
 
 function makeQueue() {
   return new ImageQueue([
-    createImageEntry({ id: "a", url: "https://example.com/a.jpg", order: 0 }),
-    createImageEntry({ id: "b", url: "https://example.com/logo.png", order: 1 }),
-    createImageEntry({ id: "c", url: "https://example.com/c.jpg", order: 2 })
+    createImageEntry({ id: "a", url: "https://example.com/a.jpg", order: 0, selected: false }),
+    createImageEntry({ id: "b", url: "https://example.com/logo.png", order: 1, selected: false }),
+    createImageEntry({ id: "c", url: "https://example.com/c.jpg", order: 2, selected: false })
   ]);
 }
 

@@ -1,7 +1,132 @@
 const path = require("node:path");
-const { app, BrowserWindow, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { DownloadManager } = require("./download-manager.cjs");
+const { inspectDirectory } = require("./numbering.cjs");
+const { createSettingsStore } = require("./settings.cjs");
 
 let mainWindow = null;
+let currentDirectory = null;
+let settingsStore = null;
+
+const downloadManager = new DownloadManager({
+  concurrency: 4,
+  maxAttempts: 3,
+  onProgress: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("downloads:progress", progress);
+    }
+  }
+});
+
+function errorResult(error) {
+  return {
+    ok: false,
+    error: {
+      code: error?.code || "unexpected-error",
+      message: error?.message || "操作失败",
+      conflicts: error?.conflicts || []
+    }
+  };
+}
+
+async function describeDirectory(directory) {
+  if (!directory) return { ok: true, directory: null, available: false, nextNumber: 1 };
+  try {
+    const inspection = await inspectDirectory(directory);
+    return {
+      ok: true,
+      directory,
+      available: true,
+      maximumNumber: inspection.maximumNumber,
+      nextNumber: inspection.nextNumber,
+      hasNonstandardFiles: inspection.hasNonstandardFiles,
+      nonstandardFileCount: inspection.nonstandardFiles.length
+    };
+  } catch (error) {
+    return {
+      ok: true,
+      directory,
+      available: false,
+      nextNumber: 1,
+      error: error?.message || "保存目录当前不可用"
+    };
+  }
+}
+
+function sanitizeItems(items) {
+  if (!Array.isArray(items) || items.length === 0 || items.length > 10_000) {
+    throw Object.assign(new Error("待下载图片数量无效"), { code: "invalid-request" });
+  }
+  return items.map((item, index) => {
+    const url = new URL(item.url);
+    if (!["http:", "https:"].includes(url.protocol)) {
+      throw Object.assign(new Error("图片地址必须使用 HTTP 或 HTTPS"), { code: "invalid-url" });
+    }
+    return {
+      id: String(item.id),
+      url: url.href,
+      format: typeof item.format === "string" ? item.format : null,
+      order: Number.isFinite(item.order) ? item.order : index
+    };
+  });
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle("folders:get-current", () => describeDirectory(currentDirectory));
+
+  ipcMain.handle("folders:choose", async () => {
+    const result = await dialog.showOpenDialog(mainWindow, {
+      title: "选择图匣保存目录",
+      defaultPath: currentDirectory || undefined,
+      properties: ["openDirectory", "createDirectory"]
+    });
+    if (result.canceled || !result.filePaths[0]) {
+      return { ...(await describeDirectory(currentDirectory)), canceled: true };
+    }
+    currentDirectory = path.resolve(result.filePaths[0]);
+    await settingsStore.write({ lastDownloadDirectory: currentDirectory });
+    return { ...(await describeDirectory(currentDirectory)), canceled: false };
+  });
+
+  ipcMain.handle("downloads:start", async (_event, payload) => {
+    try {
+      if (!currentDirectory) throw Object.assign(new Error("请先选择保存目录"), { code: "directory-required" });
+      const inspection = await describeDirectory(currentDirectory);
+      if (!inspection.available) {
+        throw Object.assign(new Error("保存目录当前不可用，请重新选择"), { code: "directory-unavailable" });
+      }
+      return await downloadManager.start({
+        directory: currentDirectory,
+        startNumber: Number(payload?.startNumber),
+        items: sanitizeItems(payload?.items)
+      });
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+
+  ipcMain.handle("downloads:resolve-failures", async (_event, payload) => {
+    try {
+      return await downloadManager.resolveFailures(String(payload?.jobId), Boolean(payload?.preserveGaps));
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+
+  ipcMain.handle("downloads:retry-failures", async (_event, payload) => {
+    try {
+      return await downloadManager.retryFailures(String(payload?.jobId));
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+
+  ipcMain.handle("folders:open-current", async () => {
+    if (!currentDirectory) return errorResult(new Error("尚未选择保存目录"));
+    const message = await shell.openPath(currentDirectory);
+    return message ? errorResult(new Error(message)) : { ok: true };
+  });
+}
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
@@ -20,26 +145,24 @@ function createMainWindow() {
       webviewTag: false
     }
   });
-
   mainWindow.loadFile(path.join(__dirname, "..", "..", "index.html"));
-
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
-
-  mainWindow.on("closed", () => {
-    mainWindow = null;
-  });
+  mainWindow.on("closed", () => { mainWindow = null; });
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  settingsStore = createSettingsStore(app.getPath("userData"));
+  currentDirectory = (await settingsStore.read()).lastDownloadDirectory;
+  registerIpcHandlers();
   createMainWindow();
-
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
   });
 });
+
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

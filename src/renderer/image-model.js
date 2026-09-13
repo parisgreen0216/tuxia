@@ -2,7 +2,9 @@ import { getFormatFromUrl } from "./url-utils.js";
 
 export const IMAGE_STATUS = Object.freeze({
   IDLE: "idle",
+  WAITING: "waiting",
   DOWNLOADING: "downloading",
+  RETRYING: "retrying",
   DOWNLOADED: "downloaded",
   FAILED: "failed"
 });
@@ -45,7 +47,7 @@ export function createImageEntry(input) {
     width: input.width ?? null,
     height: input.height ?? null,
     format: input.format ?? getFormatFromUrl(input.url),
-    selected: input.selected ?? false,
+    selected: input.selected ?? true,
     order: Number.isFinite(input.order) ? input.order : 0,
     originalConfidence: input.originalConfidence ?? ORIGINAL_CONFIDENCE.UNKNOWN,
     mayNotBeOriginal: input.mayNotBeOriginal ?? true,

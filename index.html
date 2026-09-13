@@ -6,8 +6,6 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https:; connect-src http: https:; object-src 'none'; base-uri 'self'" />
   <title>图匣 · Page Image Folders</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>" />
-  <script src="node_modules/jszip/dist/jszip.min.js"></script>
-  <script src="node_modules/file-saver/dist/FileSaver.min.js"></script>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -20,6 +18,12 @@
       </div>
       <div class="header-right">网页图片整理</div>
     </header>
+
+    <div class="save-bar">
+      <span class="save-label">保存到</span>
+      <span class="save-path" id="saveDirectory">尚未选择文件夹</span>
+      <button class="btn ghost compact" id="chooseDirectoryBtn">选择文件夹</button>
+    </div>
 
     <!-- Hero / Input -->
     <main class="main">
@@ -66,8 +70,8 @@
           <div class="results-actions">
             <button id="backBtn" class="btn ghost">← 返回</button>
             <button id="downloadBtn" class="btn primary" disabled>
-              <span class="btn-icon">📦</span>
-              打包下载
+              <span class="btn-icon">↓</span>
+              下载到文件夹
             </button>
           </div>
         </div>
@@ -88,6 +92,29 @@
             <div class="chips" id="formatChips"></div>
           </div>
         </div>
+
+        <section class="download-panel" id="downloadPanel">
+          <div><span>保存到</span><strong id="confirmDirectory">尚未选择文件夹</strong></div>
+          <div><span>已选择</span><strong id="selectedCount">0 张</strong></div>
+          <div><span>自动起始编号</span><strong id="automaticStart">001</strong></div>
+          <label class="start-number">起始编号<input id="startNumber" type="number" min="1" step="1" value="1" /></label>
+        </section>
+
+        <section class="download-progress hidden" id="downloadProgress" aria-live="polite">
+          <strong id="progressText">准备下载</strong>
+          <span id="progressDetail"></span>
+        </section>
+
+        <section class="download-complete hidden" id="downloadComplete">
+          <h3>下载完成</h3>
+          <div class="complete-summary" id="completeSummary"></div>
+          <div class="failure-list hidden" id="failureList"></div>
+          <div class="complete-actions">
+            <button class="btn primary" id="openDirectoryBtn">打开文件夹</button>
+            <button class="btn ghost hidden" id="retryFailuresBtn">重试失败项</button>
+            <button class="btn ghost" id="closeCompleteBtn">关闭结果</button>
+          </div>
+        </section>
 
         <!-- Image Grid -->
         <div class="grid" id="imageGrid"></div>

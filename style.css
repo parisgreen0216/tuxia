@@ -16,6 +16,9 @@ button, input { font: inherit; }
 button { cursor: pointer; }
 .app { min-height: 100vh; display: flex; flex-direction: column; }
 .header { min-height: 57px; padding: 0 22px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; }
+.save-bar { min-height: 52px; padding: 8px 22px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; background: #0d0d0f; }
+.save-label { color: var(--muted); font-size: 12px; }
+.save-path { min-width: 0; flex: 1; overflow: hidden; color: #d4d4d8; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; }
 .logo-icon { font-size: 21px; }
 .logo-text { font-size: 16px; letter-spacing: .02em; }
@@ -33,6 +36,7 @@ button { cursor: pointer; }
 .btn:hover { filter: brightness(.92); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.ghost { color: var(--text); background: transparent; border: 1px solid var(--line); }
+.btn.compact { height: 34px; padding: 0 13px; border-radius: 9px; font-size: 12px; }
 .hint { margin: 14px 0 28px; color: #66666f; font-size: 12px; }
 .examples { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .example-btn, .tab, .chip { border: 1px solid var(--line); border-radius: 999px; background: transparent; color: #aaaab3; padding: 7px 12px; }
@@ -54,6 +58,18 @@ button { cursor: pointer; }
 .card { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
 .thumb { aspect-ratio: 4/3; width: 100%; display: block; object-fit: cover; background: #111113; }
 .thumb.load-error { opacity: .2; }
+.download-panel { margin: 0 0 24px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; display: grid; grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(120px, 1fr)); gap: 16px; background: #111113; }
+.download-panel > div, .start-number { min-width: 0; display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 11px; }
+.download-panel strong { overflow: hidden; color: var(--text); font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.start-number input { width: 100%; height: 34px; padding: 0 10px; border: 1px solid #34343a; border-radius: 8px; outline: 0; background: var(--panel); color: var(--text); }
+.download-progress, .download-complete { margin: 0 0 24px; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.download-progress { display: flex; justify-content: space-between; gap: 18px; }
+.download-progress span, .complete-summary, .failure-list { color: var(--muted); font-size: 13px; }
+.download-complete h3 { margin: 0 0 12px; font-size: 18px; }
+.complete-summary { line-height: 1.8; white-space: pre-line; }
+.failure-list { margin-top: 12px; color: #d9a7a7; line-height: 1.7; }
+.complete-actions { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 10px; }
+.complete-actions .btn { height: 38px; border-radius: 9px; }
 .card-body { padding: 11px 12px 12px; }
 .card-name { overflow: hidden; margin-bottom: 7px; color: #dddde2; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .card-meta { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
@@ -71,5 +87,7 @@ button { cursor: pointer; }
   .hero, .loading { min-height: 650px; }
   .input-row { flex-direction: column; }
   .results-header { align-items: flex-start; flex-direction: column; }
+  .download-panel { grid-template-columns: 1fr 1fr; }
+  .save-bar { padding: 8px 14px; }
   .footer { padding: 0 14px; }
 }
