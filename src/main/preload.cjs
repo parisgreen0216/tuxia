@@ -7,6 +7,14 @@ const api = {
   probeImageCandidates: (payload) => ipcRenderer.invoke("images:probe", payload),
   getThumbnailSize: () => ipcRenderer.invoke("preferences:get-thumbnail-size"),
   setThumbnailSize: (value) => ipcRenderer.invoke("preferences:set-thumbnail-size", value),
+  openBrowserMode: (payload) => ipcRenderer.invoke("browser:open", payload),
+  navigateBrowser: (payload) => ipcRenderer.invoke("browser:navigate", payload),
+  browserBack: () => ipcRenderer.invoke("browser:back"),
+  browserForward: () => ipcRenderer.invoke("browser:forward"),
+  browserReload: () => ipcRenderer.invoke("browser:reload"),
+  setBrowserBounds: (bounds) => ipcRenderer.invoke("browser:set-bounds", bounds),
+  stopBrowserCapture: () => ipcRenderer.invoke("browser:stop-capture"),
+  closeBrowserMode: () => ipcRenderer.invoke("browser:close"),
   getDownloadDirectory: () => ipcRenderer.invoke("folders:get-current"),
   chooseDownloadDirectory: () => ipcRenderer.invoke("folders:choose"),
   startDownload: (payload) => ipcRenderer.invoke("downloads:start", payload),
@@ -22,6 +30,16 @@ const api = {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on("images:probe-progress", listener);
     return () => ipcRenderer.removeListener("images:probe-progress", listener);
+  },
+  onBrowserState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on("browser:state", listener);
+    return () => ipcRenderer.removeListener("browser:state", listener);
+  },
+  onBrowserImageContext: (callback) => {
+    const listener = (_event, context) => callback(context);
+    ipcRenderer.on("browser:image-context", listener);
+    return () => ipcRenderer.removeListener("browser:image-context", listener);
   }
 };
 

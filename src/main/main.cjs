@@ -1,5 +1,6 @@
 const path = require("node:path");
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } = require("electron");
+const { BrowserModeController } = require("./browser-mode.cjs");
 const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
@@ -9,6 +10,7 @@ let mainWindow = null;
 let currentDirectory = null;
 let thumbnailSize = "small";
 let settingsStore = null;
+let browserController = null;
 
 async function persistSettings() {
   await settingsStore.write({
@@ -111,6 +113,25 @@ function registerIpcHandlers() {
     return thumbnailSize;
   });
 
+  const browserAction = (action) => async (event, payload) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents || !browserController) {
+        throw Object.assign(new Error("浏览器请求来源无效"), { code: "forbidden" });
+      }
+      return { ok: true, ...(await action(payload)) };
+    } catch (error) {
+      return errorResult(error);
+    }
+  };
+  ipcMain.handle("browser:open", browserAction((payload) => browserController.open(payload?.url)));
+  ipcMain.handle("browser:navigate", browserAction((payload) => browserController.navigate(payload?.url)));
+  ipcMain.handle("browser:back", browserAction(() => browserController.back()));
+  ipcMain.handle("browser:forward", browserAction(() => browserController.forward()));
+  ipcMain.handle("browser:reload", browserAction(() => browserController.reload()));
+  ipcMain.handle("browser:set-bounds", browserAction((payload) => browserController.setBounds(payload)));
+  ipcMain.handle("browser:stop-capture", browserAction(() => browserController.stopCapturing()));
+  ipcMain.handle("browser:close", browserAction(() => browserController.close()));
+
   ipcMain.handle("images:probe", async (_event, payload) => {
     try {
       return await imageProbeService.probeBatch(
@@ -193,12 +214,24 @@ function createMainWindow() {
       webviewTag: false
     }
   });
+  browserController = new BrowserModeController({
+    WebContentsView,
+    session,
+    hostWindow: mainWindow,
+    send: (channel, payload) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+    }
+  });
   mainWindow.loadFile(path.join(__dirname, "..", "..", "index.html"));
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
-  mainWindow.on("closed", () => { mainWindow = null; });
+  mainWindow.on("closed", () => {
+    browserController?.close();
+    browserController = null;
+    mainWindow = null;
+  });
 }
 
 app.whenReady().then(async () => {

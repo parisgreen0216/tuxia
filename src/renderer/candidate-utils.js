@@ -78,6 +78,7 @@ export function deduplicateCandidates(candidates) {
 }
 
 function candidateScore(candidate) {
+  if (candidate.probeStatus === "failed") return [-1, 0, 0];
   const actualArea = (candidate.actualWidth ?? 0) * (candidate.actualHeight ?? 0);
   const declaredArea = candidate.declaredWidth
     ? candidate.declaredWidth * (candidate.declaredHeight ?? candidate.declaredWidth)

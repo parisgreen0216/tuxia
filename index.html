@@ -52,6 +52,8 @@
           部分网站用脚本加载图片，只能收到写在页面里的图。
         </p>
 
+        <button class="btn ghost compact browser-entry" id="browserModeHeroBtn">浏览器模式</button>
+
         <div class="examples">
           <span class="examples-label">试试这些页面：</span>
           <button class="example-btn" data-url="https://en.wikipedia.org/wiki/NASA">NASA 维基百科</button>
@@ -68,6 +70,7 @@
             <p id="statsText">共 0 张图片</p>
           </div>
           <div class="results-actions">
+            <button id="browserModeBtn" class="btn ghost">浏览器模式</button>
             <button id="backBtn" class="btn ghost">← 返回</button>
             <button id="downloadBtn" class="btn primary" disabled>
               <span class="btn-icon">↓</span>
@@ -135,6 +138,30 @@
         <p class="loading-hint" id="loadingHint">解析页面中</p>
       </div>
     </main>
+
+    <section class="browser-mode hidden" id="browserMode" aria-label="浏览器采集模式">
+      <div class="browser-toolbar">
+        <button class="btn ghost compact" id="browserReturnBtn">返回图匣</button>
+        <button class="browser-nav" id="browserBackBtn" aria-label="后退">←</button>
+        <button class="browser-nav" id="browserForwardBtn" aria-label="前进">→</button>
+        <button class="browser-nav" id="browserReloadBtn" aria-label="刷新">↻</button>
+        <input id="browserAddress" type="url" placeholder="输入网页地址" autocomplete="off" spellcheck="false" />
+        <button class="btn primary compact" id="browserGoBtn">打开</button>
+        <button class="btn primary compact" id="browserFinishBtn">结束采集</button>
+      </div>
+      <div class="browser-statusbar">
+        <span id="browserLoadStatus">等待打开网页</span>
+        <span id="browserResolveStatus"></span>
+      </div>
+      <div class="browser-viewport" id="browserViewport" aria-label="网页内容区域"></div>
+      <div class="browser-selection">
+        <div class="browser-selection-heading">
+          <strong id="browserSelectedCount">已选 0 张</strong>
+          <span>右键图片加入，再次右键取消</span>
+        </div>
+        <div class="browser-selection-strip" id="browserSelectionStrip"></div>
+      </div>
+    </section>
 
     <footer class="footer">
       <span>图匣 · Page Image Folders</span>

@@ -1,5 +1,19 @@
 import { collectImagesFromUrl } from "./collector.js";
 import {
+  browserBack,
+  browserForward,
+  browserReload,
+  closeBrowserMode,
+  navigateBrowser,
+  onBrowserImageContext,
+  onBrowserState,
+  openBrowserMode,
+  setBrowserBounds,
+  stopBrowserCapture
+} from "./browser-api.js";
+import { BrowserCaptureQueue, BrowserCaptureResolver } from "./browser-capture.js";
+import { createBrowserUI } from "./browser-ui.js";
+import {
   chooseDownloadDirectory,
   getDownloadDirectory,
   onDownloadProgress,
@@ -17,6 +31,27 @@ const queue = new ImageQueue();
 const ui = createUI(queue);
 let currentResult = null;
 let activeProbeRequestId = null;
+let currentSourceUrl = null;
+let screenBeforeBrowser = "hero";
+const browserCaptures = new BrowserCaptureQueue();
+const browserResolver = new BrowserCaptureResolver(
+  browserCaptures,
+  (urls, requestId) => probeImageCandidates(urls, requestId),
+  () => browserUI.renderSelection(browserCaptures.getAll())
+);
+
+const browserUI = createBrowserUI({
+  onBounds: (bounds) => setBrowserBounds(bounds),
+  onNavigate: async (url) => {
+    const result = await navigateBrowser(url);
+    if (!result.ok) browserUI.setState({ status: "failed", error: result.error?.message });
+  },
+  onBack: () => browserBack(),
+  onForward: () => browserForward(),
+  onReload: () => browserReload(),
+  onFinish: finishBrowserCollection,
+  onReturn: returnFromBrowser
+});
 
 async function startImageProbing() {
   const requestId = `probe-${Date.now()}`;
@@ -36,6 +71,7 @@ async function startCollection(rawUrl) {
   let targetUrl;
   try {
     targetUrl = normalizeUrl(rawUrl);
+    currentSourceUrl = targetUrl;
   } catch (error) {
     ui.showError(error?.message || "请输入有效的网页地址");
     return;
@@ -56,6 +92,48 @@ async function startCollection(rawUrl) {
     const message = error?.message || "收图失败";
     ui.showError(`${message}。部分网站会阻止跨域读取，请换一个页面试试。`);
   }
+}
+
+async function enterBrowserMode(rawUrl = currentSourceUrl) {
+  let targetUrl = null;
+  if (String(rawUrl ?? "").trim()) {
+    try { targetUrl = normalizeUrl(rawUrl); }
+    catch (error) { ui.showError(error?.message || "请输入有效的网页地址"); return; }
+  }
+  screenBeforeBrowser = document.querySelector("#results").classList.contains("hidden") ? "hero" : "results";
+  browserCaptures.clear();
+  browserUI.renderSelection([]);
+  browserUI.show(targetUrl || "");
+  const result = await openBrowserMode(targetUrl);
+  if (!result.ok) browserUI.setState({ status: "failed", error: result.error?.message });
+  else browserUI.setState(result);
+}
+
+async function finishBrowserCollection() {
+  browserUI.setEnding(true);
+  await stopBrowserCapture();
+  await browserResolver.flush();
+  const items = browserCaptures.getAll().map((item, order) => ({ ...item, order, selected: true }));
+  await closeBrowserMode();
+  browserUI.hide();
+  queue.replace(items);
+  currentResult = null;
+  ui.setTitle("浏览器采集结果");
+  ui.resetFilters();
+  ui.render();
+  ui.showResults();
+  browserCaptures.clear();
+  browserUI.setEnding(false);
+}
+
+async function returnFromBrowser() {
+  const count = browserCaptures.getAll().length;
+  if (count && !ui.confirm(`当前已选择 ${count} 张图片，返回将放弃本次采集，是否继续？`)) return;
+  await stopBrowserCapture();
+  await closeBrowserMode();
+  browserCaptures.clear();
+  browserUI.hide();
+  if (screenBeforeBrowser === "results") ui.showResults(); else ui.showHero();
 }
 
 async function chooseDirectory() {
@@ -161,6 +239,21 @@ ui.bind({
   onRetryFailures: retryFailures,
   onOpenDirectory: openDirectory,
   onThumbnailSizeChange: (size) => window.tuxiaDesktop.setThumbnailSize(size)
+});
+
+document.querySelector("#browserModeBtn").addEventListener("click", () => enterBrowserMode());
+document.querySelector("#browserModeHeroBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));
+
+onBrowserState((state) => {
+  browserUI.setState(state);
+  if (state.url) currentSourceUrl = state.url;
+});
+
+onBrowserImageContext((context) => {
+  const change = browserCaptures.toggle(context);
+  if (change.action === "ignored") return;
+  browserUI.renderSelection(browserCaptures.getAll());
+  if (change.action === "added") browserResolver.schedule();
 });
 
 onDownloadProgress((progress) => {
