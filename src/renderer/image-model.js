@@ -23,13 +23,25 @@ function createImageId() {
 }
 function normalizeCandidate(candidate) {
   if (typeof candidate === "string") {
-    return { url: candidate, width: null, height: null };
+    return {
+      url: candidate, sourceType: "src", declaredWidth: null, declaredHeight: null,
+      density: null, actualWidth: null, actualHeight: null, format: getFormatFromUrl(candidate),
+      confidence: "page-declared", probeStatus: "pending", byteLength: null
+    };
   }
 
   return {
     url: candidate.url,
-    width: candidate.width ?? null,
-    height: candidate.height ?? null
+    sourceType: candidate.sourceType ?? "src",
+    declaredWidth: candidate.declaredWidth ?? candidate.width ?? null,
+    declaredHeight: candidate.declaredHeight ?? candidate.height ?? null,
+    density: candidate.density ?? null,
+    actualWidth: candidate.actualWidth ?? null,
+    actualHeight: candidate.actualHeight ?? null,
+    format: candidate.format ?? getFormatFromUrl(candidate.url),
+    confidence: candidate.confidence ?? "page-declared",
+    probeStatus: candidate.probeStatus ?? "pending",
+    byteLength: candidate.byteLength ?? null
   };
 }
 
@@ -38,7 +50,7 @@ export function createImageEntry(input) {
 
   const candidates = input.candidates?.length
     ? input.candidates.map(normalizeCandidate)
-    : [{ url: input.url, width: null, height: null }];
+    : [normalizeCandidate({ url: input.url })];
 
   return {
     id: input.id ?? createImageId(),
@@ -51,6 +63,7 @@ export function createImageEntry(input) {
     order: Number.isFinite(input.order) ? input.order : 0,
     originalConfidence: input.originalConfidence ?? ORIGINAL_CONFIDENCE.UNKNOWN,
     mayNotBeOriginal: input.mayNotBeOriginal ?? true,
+    isSmall: input.isSmall ?? false,
     status: input.status ?? IMAGE_STATUS.IDLE,
     error: input.error ?? null,
     alt: input.alt ?? ""

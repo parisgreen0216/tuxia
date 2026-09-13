@@ -1,10 +1,20 @@
-import { getImageCategory } from "./image-model.js";
-
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
 }[char]));
 const formatNumber = (value) => String(value).padStart(3, "0");
+const dimensionsText = (item) => item.width && item.height ? `${item.width} × ${item.height}` : "尺寸未知";
+const confidenceText = (item) => {
+  if (item.originalConfidence === "confirmed") return "明确大图";
+  if (item.originalConfidence === "likely") return "当前最大候选";
+  return "可能不是原图";
+};
+const cardMetaMarkup = (item) => `
+  <div class="card-meta"><span>${escapeHtml(dimensionsText(item))}</span><span>${escapeHtml(item.format)}</span></div>
+  <div class="card-flags">
+    <span class="quality ${item.mayNotBeOriginal ? "uncertain" : ""}">${confidenceText(item)}</span>
+    ${item.isSmall ? `<span class="small-image">小图</span>` : ""}
+  </div>`;
 
 export function createUI(queue) {
   const elements = {
@@ -55,12 +65,13 @@ export function createUI(queue) {
     elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 当前显示 ${visible.length} 张`;
     elements.grid.innerHTML = visible.length
       ? visible.map((item) => `
-        <article class="card">
+        <article class="card" data-id="${escapeHtml(item.id)}">
           <img class="thumb" loading="lazy" src="${escapeHtml(item.url)}" alt="${escapeHtml(item.alt || "网页图片")}">
           <div class="card-body">
             <input class="card-select" type="checkbox" data-id="${escapeHtml(item.id)}" ${item.selected ? "checked" : ""} ${busy ? "disabled" : ""}>
+            <div class="card-index">#${formatNumber(item.order + 1)}</div>
             <div class="card-name" title="${escapeHtml(item.url)}">${escapeHtml(item.alt || item.url.split("/").pop() || "网页图片")}</div>
-            <div class="card-meta"><span>${escapeHtml(item.format)}</span><span>${escapeHtml(getImageCategory(item))}</span></div>
+            ${cardMetaMarkup(item)}
           </div>
         </article>`).join("")
       : `<div class="empty">没有符合条件的图片</div>`;
@@ -75,6 +86,25 @@ export function createUI(queue) {
       });
     });
     updateDownloadSummary();
+  }
+
+  function updateImageCard(item) {
+    const card = elements.grid.querySelector(`.card[data-id="${CSS.escape(item.id)}"]`);
+    if (!card) return;
+    const image = card.querySelector(".thumb");
+    if (image.src !== item.url) image.src = item.url;
+    const name = card.querySelector(".card-name");
+    name.title = item.url;
+    card.querySelectorAll(".card-meta, .card-flags").forEach((node) => node.remove());
+    name.insertAdjacentHTML("afterend", cardMetaMarkup(item));
+  }
+
+  function setProbeProgress(completed, total) {
+    if (!total || completed >= total) {
+      elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 尺寸分析完成 ${completed || 0} / ${total || 0}`;
+      return;
+    }
+    elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 正在分析尺寸 ${completed} / ${total}`;
   }
 
   function setDirectory(info, resetStartNumber = true) {
@@ -186,7 +216,7 @@ export function createUI(queue) {
 
   return {
     bind, render, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults,
-    showProgress, showComplete, updateDownloadSummary,
+    showProgress, showComplete, updateDownloadSummary, updateImageCard, setProbeProgress,
     getDirectoryInfo: () => directoryInfo,
     setTitle: (title) => { elements.title.textContent = title; },
     showError: (message) => window.alert(message),

@@ -4,6 +4,7 @@ const api = {
   isDesktop: true,
   platform: process.platform,
   electronVersion: process.versions.electron,
+  probeImageCandidates: (payload) => ipcRenderer.invoke("images:probe", payload),
   getDownloadDirectory: () => ipcRenderer.invoke("folders:get-current"),
   chooseDownloadDirectory: () => ipcRenderer.invoke("folders:choose"),
   startDownload: (payload) => ipcRenderer.invoke("downloads:start", payload),
@@ -14,6 +15,11 @@ const api = {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on("downloads:progress", listener);
     return () => ipcRenderer.removeListener("downloads:progress", listener);
+  },
+  onImageProbeProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on("images:probe-progress", listener);
+    return () => ipcRenderer.removeListener("images:probe-progress", listener);
   }
 };
 

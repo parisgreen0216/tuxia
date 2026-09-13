@@ -9,12 +9,29 @@ import {
   startFolderDownload
 } from "./downloader.js";
 import { ImageQueue } from "./image-queue.js";
+import { onImageProbeProgress, probeImageCandidates } from "./image-probe.js";
 import { createUI } from "./ui.js";
 import { normalizeUrl } from "./url-utils.js";
 
 const queue = new ImageQueue();
 const ui = createUI(queue);
 let currentResult = null;
+let activeProbeRequestId = null;
+
+async function startImageProbing() {
+  const requestId = `probe-${Date.now()}`;
+  const urls = queue.getCandidateUrls();
+  activeProbeRequestId = requestId;
+  ui.setProbeProgress(0, urls.length);
+  try {
+    const result = await probeImageCandidates(urls, requestId);
+    if (activeProbeRequestId !== requestId || !result.ok || result.canceled) return;
+    ui.render();
+    ui.setProbeProgress(result.results.length, urls.length);
+  } catch {
+    if (activeProbeRequestId === requestId) ui.setProbeProgress(0, urls.length);
+  }
+}
 
 async function startCollection(rawUrl) {
   let targetUrl;
@@ -34,6 +51,7 @@ async function startCollection(rawUrl) {
     ui.resetFilters();
     ui.render();
     ui.showResults();
+    startImageProbing();
   } catch (error) {
     ui.showHero();
     const message = error?.message || "收图失败";
@@ -148,6 +166,13 @@ ui.bind({
 onDownloadProgress((progress) => {
   if (progress.itemId) queue.setStatus(progress.itemId, progress.state, progress.error ?? null);
   ui.showProgress(progress);
+});
+
+onImageProbeProgress((progress) => {
+  if (progress.requestId !== activeProbeRequestId) return;
+  const updated = queue.applyProbeResult(progress.result);
+  updated.forEach((item) => ui.updateImageCard(item));
+  ui.setProbeProgress(progress.completed, progress.total);
 });
 
 getDownloadDirectory()

@@ -1,6 +1,7 @@
 const path = require("node:path");
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { DownloadManager } = require("./download-manager.cjs");
+const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
 const { createSettingsStore } = require("./settings.cjs");
 
@@ -14,6 +15,15 @@ const downloadManager = new DownloadManager({
   onProgress: (progress) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("downloads:progress", progress);
+    }
+  }
+});
+
+const imageProbeService = new ImageProbeService({
+  concurrency: 6,
+  onProgress: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("images:probe-progress", progress);
     }
   }
 });
@@ -71,8 +81,32 @@ function sanitizeItems(items) {
   });
 }
 
+function sanitizeImageUrls(urls) {
+  if (!Array.isArray(urls) || urls.length > 5_000) {
+    throw Object.assign(new Error("图片候选数量无效"), { code: "invalid-request" });
+  }
+  return urls.map((value) => {
+    const url = new URL(value);
+    if (!["http:", "https:"].includes(url.protocol)) {
+      throw Object.assign(new Error("图片地址必须使用 HTTP 或 HTTPS"), { code: "invalid-url" });
+    }
+    return url.href;
+  });
+}
+
 function registerIpcHandlers() {
   ipcMain.handle("folders:get-current", () => describeDirectory(currentDirectory));
+
+  ipcMain.handle("images:probe", async (_event, payload) => {
+    try {
+      return await imageProbeService.probeBatch(
+        sanitizeImageUrls(payload?.urls),
+        String(payload?.requestId ?? "")
+      );
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
 
   ipcMain.handle("folders:choose", async () => {
     const result = await dialog.showOpenDialog(mainWindow, {

@@ -1,4 +1,5 @@
 import { getImageCategory } from "./image-model.js";
+import { applyCandidateProbe } from "./candidate-utils.js";
 
 export class ImageQueue {
   constructor(entries = []) {
@@ -34,6 +35,21 @@ export class ImageQueue {
       item.error = error;
     }
     return item;
+  }
+
+  applyProbeResult(result) {
+    const updated = [];
+    for (const item of this.items) {
+      if (item.candidates.some((candidate) => candidate.url === result.url)) {
+        applyCandidateProbe(item, result);
+        updated.push(item);
+      }
+    }
+    return updated;
+  }
+
+  getCandidateUrls() {
+    return [...new Set(this.items.flatMap((item) => item.candidates.map((candidate) => candidate.url)))];
   }
 
   hasSelected() {
