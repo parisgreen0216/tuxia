@@ -1,6 +1,12 @@
 const path = require("node:path");
 const fs = require("node:fs/promises");
 
+const THUMBNAIL_SIZES = new Set(["small", "medium", "large"]);
+
+function normalizeThumbnailSize(value) {
+  return THUMBNAIL_SIZES.has(value) ? value : "small";
+}
+
 function createSettingsStore(userDataDirectory, fsPromises = fs) {
   const settingsPath = path.join(userDataDirectory, "settings.json");
 
@@ -10,11 +16,12 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
       return {
         lastDownloadDirectory: typeof value.lastDownloadDirectory === "string"
           ? value.lastDownloadDirectory
-          : null
+          : null,
+        thumbnailSize: normalizeThumbnailSize(value.thumbnailSize)
       };
     } catch (error) {
       if (error.code === "ENOENT" || error.name === "SyntaxError") {
-        return { lastDownloadDirectory: null };
+        return { lastDownloadDirectory: null, thumbnailSize: "small" };
       }
       throw error;
     }
@@ -28,4 +35,4 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
   return { read, write, settingsPath };
 }
 
-module.exports = { createSettingsStore };
+module.exports = { createSettingsStore, normalizeThumbnailSize };

@@ -26,7 +26,6 @@ async function startImageProbing() {
   try {
     const result = await probeImageCandidates(urls, requestId);
     if (activeProbeRequestId !== requestId || !result.ok || result.canceled) return;
-    ui.render();
     ui.setProbeProgress(result.results.length, urls.length);
   } catch {
     if (activeProbeRequestId === requestId) ui.setProbeProgress(0, urls.length);
@@ -160,7 +159,8 @@ ui.bind({
   onChooseDirectory: chooseDirectory,
   onDownload: downloadSelected,
   onRetryFailures: retryFailures,
-  onOpenDirectory: openDirectory
+  onOpenDirectory: openDirectory,
+  onThumbnailSizeChange: (size) => window.tuxiaDesktop.setThumbnailSize(size)
 });
 
 onDownloadProgress((progress) => {
@@ -178,3 +178,7 @@ onImageProbeProgress((progress) => {
 getDownloadDirectory()
   .then((info) => ui.setDirectory(info))
   .catch(() => ui.setDirectory({ directory: null, available: false, nextNumber: 1 }));
+
+window.tuxiaDesktop.getThumbnailSize()
+  .then((size) => ui.setThumbnailSize(size))
+  .catch(() => ui.setThumbnailSize("small"));

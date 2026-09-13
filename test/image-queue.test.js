@@ -40,3 +40,54 @@ test("反复筛选不会破坏选中状态和顺序", () => {
   assert.deepEqual(queue.getSelected().map((item) => item.id), ["a", "b"]);
   assert.deepEqual(queue.getAll().map((item) => item.id), ["a", "b", "c"]);
 });
+
+test("拖动排序写回统一队列并连续重算 order", () => {
+  const queue = makeQueue();
+  queue.setSelected("a", true);
+  const originalCandidate = queue.getById("a").candidates[0];
+
+  assert.equal(queue.moveById("c", "a", "before"), true);
+  assert.deepEqual(queue.getAll().map((item) => item.id), ["c", "a", "b"]);
+  assert.deepEqual(queue.getAll().map((item) => item.order), [0, 1, 2]);
+  assert.equal(queue.getById("a").selected, true);
+  assert.equal(queue.getById("a").candidates[0], originalCandidate);
+});
+
+test("筛选后恢复全部仍保留拖动后的顺序", () => {
+  const queue = makeQueue();
+  queue.moveById("c", "a", "before");
+
+  assert.deepEqual(queue.filter({ format: "JPG" }).map((item) => item.id), ["c", "a"]);
+  assert.deepEqual(queue.filter({ format: "all" }).map((item) => item.id), ["c", "a", "b"]);
+});
+
+test("排序后的尺寸回写只更新目标图片，不恢复旧顺序或选择", () => {
+  const queue = makeQueue();
+  queue.setSelected("a", true);
+  queue.moveById("c", "a", "before");
+  const candidateUrl = queue.getById("a").candidates[0].url;
+
+  queue.applyProbeResult({ url: candidateUrl, ok: true, width: 2400, height: 1600, format: "jpg" });
+
+  assert.deepEqual(queue.getAll().map((item) => item.id), ["c", "a", "b"]);
+  assert.equal(queue.getById("a").selected, true);
+  assert.equal(queue.getById("a").width, 2400);
+  assert.equal(queue.getById("a").height, 1600);
+});
+
+test("300张队列可连续排序且顺序稳定", () => {
+  const queue = new ImageQueue(Array.from({ length: 300 }, (_, index) => createImageEntry({
+    id: `item-${index}`,
+    url: `https://example.com/${index}.jpg`,
+    order: index,
+    selected: true
+  })));
+
+  for (let index = 0; index < 30; index += 1) {
+    queue.moveById(`item-${299 - index}`, `item-${index}`, "before");
+  }
+
+  assert.equal(queue.getAll().length, 300);
+  assert.deepEqual(queue.getAll().map((item) => item.order), Array.from({ length: 300 }, (_, index) => index));
+  assert.equal(queue.getSelected().length, 300);
+});

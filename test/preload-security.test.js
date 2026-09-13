@@ -22,9 +22,9 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   });
 
   assert.deepEqual(Object.keys(exposed).sort(), [
-    "chooseDownloadDirectory", "electronVersion", "getDownloadDirectory", "isDesktop",
+    "chooseDownloadDirectory", "electronVersion", "getDownloadDirectory", "getThumbnailSize", "isDesktop",
     "onDownloadProgress", "onImageProbeProgress", "openDownloadDirectory", "platform",
-    "probeImageCandidates", "resolveDownloadFailures", "retryDownloadFailures", "startDownload"
+    "probeImageCandidates", "resolveDownloadFailures", "retryDownloadFailures", "setThumbnailSize", "startDownload"
   ]);
   assert.equal(/require\(["']node:fs/.test(source), false);
   assert.equal("readFile" in exposed, false);

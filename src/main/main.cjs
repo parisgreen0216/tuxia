@@ -3,11 +3,19 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
-const { createSettingsStore } = require("./settings.cjs");
+const { createSettingsStore, normalizeThumbnailSize } = require("./settings.cjs");
 
 let mainWindow = null;
 let currentDirectory = null;
+let thumbnailSize = "small";
 let settingsStore = null;
+
+async function persistSettings() {
+  await settingsStore.write({
+    lastDownloadDirectory: currentDirectory,
+    thumbnailSize
+  });
+}
 
 const downloadManager = new DownloadManager({
   concurrency: 4,
@@ -96,6 +104,12 @@ function sanitizeImageUrls(urls) {
 
 function registerIpcHandlers() {
   ipcMain.handle("folders:get-current", () => describeDirectory(currentDirectory));
+  ipcMain.handle("preferences:get-thumbnail-size", () => thumbnailSize);
+  ipcMain.handle("preferences:set-thumbnail-size", async (_event, value) => {
+    thumbnailSize = normalizeThumbnailSize(value);
+    await persistSettings();
+    return thumbnailSize;
+  });
 
   ipcMain.handle("images:probe", async (_event, payload) => {
     try {
@@ -118,7 +132,7 @@ function registerIpcHandlers() {
       return { ...(await describeDirectory(currentDirectory)), canceled: true };
     }
     currentDirectory = path.resolve(result.filePaths[0]);
-    await settingsStore.write({ lastDownloadDirectory: currentDirectory });
+    await persistSettings();
     return { ...(await describeDirectory(currentDirectory)), canceled: false };
   });
 
@@ -189,7 +203,9 @@ function createMainWindow() {
 
 app.whenReady().then(async () => {
   settingsStore = createSettingsStore(app.getPath("userData"));
-  currentDirectory = (await settingsStore.read()).lastDownloadDirectory;
+  const settings = await settingsStore.read();
+  currentDirectory = settings.lastDownloadDirectory;
+  thumbnailSize = settings.thumbnailSize;
   registerIpcHandlers();
   createMainWindow();
   app.on("activate", () => {

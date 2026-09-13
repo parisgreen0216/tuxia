@@ -5,6 +5,8 @@ const api = {
   platform: process.platform,
   electronVersion: process.versions.electron,
   probeImageCandidates: (payload) => ipcRenderer.invoke("images:probe", payload),
+  getThumbnailSize: () => ipcRenderer.invoke("preferences:get-thumbnail-size"),
+  setThumbnailSize: (value) => ipcRenderer.invoke("preferences:set-thumbnail-size", value),
   getDownloadDirectory: () => ipcRenderer.invoke("folders:get-current"),
   chooseDownloadDirectory: () => ipcRenderer.invoke("folders:choose"),
   startDownload: (payload) => ipcRenderer.invoke("downloads:start", payload),

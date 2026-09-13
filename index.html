@@ -91,6 +91,14 @@
             <label>筛选格式</label>
             <div class="chips" id="formatChips"></div>
           </div>
+          <div class="filter-group thumbnail-controls">
+            <label>缩略图</label>
+            <div class="tabs" id="thumbnailSizes">
+              <button class="tab thumbnail-size active" data-thumbnail-size="small">小</button>
+              <button class="tab thumbnail-size" data-thumbnail-size="medium">中</button>
+              <button class="tab thumbnail-size" data-thumbnail-size="large">大</button>
+            </div>
+          </div>
         </div>
 
         <section class="download-panel" id="downloadPanel">
@@ -132,6 +140,29 @@
       <span>图匣 · Page Image Folders</span>
       <a href="https://github.com/parisgreen0216/tuxia" target="_blank" rel="noopener">GitHub</a>
     </footer>
+  </div>
+
+  <div class="preview hidden" id="imagePreview" role="dialog" aria-modal="true" aria-label="图片预览">
+    <div class="preview-backdrop" data-preview-close></div>
+    <div class="preview-dialog">
+      <header class="preview-header">
+        <div>
+          <strong id="previewSequence">#001</strong>
+          <span id="previewDimensions">尺寸未知</span>
+        </div>
+        <button class="preview-close" id="previewCloseBtn" aria-label="关闭预览">×</button>
+      </header>
+      <div class="preview-stage" id="previewStage">
+        <button class="preview-nav previous" id="previewPreviousBtn" aria-label="上一张">‹</button>
+        <img id="previewImage" alt="大图预览" draggable="false" />
+        <button class="preview-nav next" id="previewNextBtn" aria-label="下一张">›</button>
+      </div>
+      <footer class="preview-footer">
+        <div class="preview-flags" id="previewFlags"></div>
+        <span class="preview-zoom" id="previewZoom">100%</span>
+        <button class="btn ghost compact" id="previewSelectionBtn">保留</button>
+      </footer>
+    </div>
   </div>
 
   <script type="module" src="app.js"></script>

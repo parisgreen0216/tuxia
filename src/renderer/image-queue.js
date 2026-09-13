@@ -60,6 +60,22 @@ export class ImageQueue {
     return this.getAll().filter((item) => item.selected);
   }
 
+  moveById(sourceId, targetId, placement = "before") {
+    if (sourceId === targetId) return false;
+    const ordered = this.getAll();
+    const sourceIndex = ordered.findIndex((item) => item.id === sourceId);
+    if (sourceIndex < 0) return false;
+
+    const [source] = ordered.splice(sourceIndex, 1);
+    const targetIndex = ordered.findIndex((item) => item.id === targetId);
+    if (targetIndex < 0) return false;
+    const insertionIndex = targetIndex + (placement === "after" ? 1 : 0);
+    ordered.splice(insertionIndex, 0, source);
+    ordered.forEach((item, index) => { item.order = index; });
+    this.items = ordered;
+    return true;
+  }
+
   filter({ format = "all", mode = "format" } = {}) {
     return this.getAll().filter((item) => {
       if (format !== "all" && item.format !== format) return false;
