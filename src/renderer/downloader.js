@@ -14,7 +14,7 @@ export function chooseDownloadDirectory() {
 export function startFolderDownload(items, startNumber) {
   return desktopApi().startDownload({
     startNumber,
-    items: items.map(({ id, url, format, order }) => ({ id, url, format, order }))
+    items: items.map(({ id, url, sourcePage, format, order }) => ({ id, url, sourcePage, format, order }))
   });
 }
 

@@ -2,11 +2,11 @@
 
 图匣是一个面向 Windows 的网页图片采集、筛选与下载桌面工具。
 
-当前版本为 0.5.0：除普通抓取外，支持通过隔离的内置浏览器手动浏览网页，依次右键采集图片，再回到统一筛选、排序和编号下载流程。
+当前版本为 0.5.1：普通模式由 Electron 主进程直接读取公开网页；此外支持通过隔离的内置浏览器手动浏览网页，依次右键采集图片，再回到统一筛选、排序和编号下载流程。
 
 ## 当前能力
 
-- 输入网页地址，通过当前 AllOrigins 方式读取静态 HTML
+- 输入网页地址，由 Electron 主进程直接读取公开网页的静态 HTML
 - 提取 `<img>`、`srcset`、部分懒加载地址、页面元信息和行内背景图
 - 将同一 `img` / `picture` / 明确图片链接中的多个尺寸归为一个图片条目
 - 6 路并发流式探测候选图片真实尺寸，不受渲染进程 CORS 限制
@@ -54,6 +54,12 @@ npm test
 npm run test:electron
 ```
 
+按需运行公开网页验收（需要网络）：
+
+```bash
+npm run test:public
+```
+
 ## 项目结构
 
 ```text
@@ -61,6 +67,7 @@ tuxia/
 ├── src/
 │   ├── main/
 │   │   ├── main.cjs             # Electron 主进程、窗口和受限 IPC
+│   │   ├── page-fetcher.cjs     # HTML 直取、重定向、解码和响应保护
 │   │   ├── preload.cjs          # 主进程与渲染进程的安全边界
 │   │   ├── download-manager.cjs # 流式并发下载和失败处理
 │   │   ├── image-probe.cjs      # 候选图片流式尺寸探测
@@ -72,7 +79,8 @@ tuxia/
 │       ├── browser-api.js    # 内置浏览器受限 IPC 封装
 │       ├── browser-capture.js # 临时采集队列和候选解析协调
 │       ├── browser-ui.js     # 浏览器工具栏与已选缩略图区
-│       ├── collector.js      # 网页读取与图片地址采集
+│       ├── page-fetcher.js   # 受限网页读取 IPC 封装
+│       ├── collector.js      # HTML 解析与图片地址采集
 │       ├── candidate-utils.js # srcset、候选选择和可信度
 │       ├── image-probe.js    # 尺寸探测 IPC 封装
 │       ├── downloader.js     # 受限桌面下载接口封装

@@ -12,11 +12,13 @@ async function createDirectory() {
 
 async function createServer() {
   const attempts = new Map();
+  const referers = new Map();
   let active = 0;
   let maximumActive = 0;
   const server = http.createServer((request, response) => {
     const pathname = new URL(request.url, "http://localhost").pathname;
     attempts.set(pathname, (attempts.get(pathname) ?? 0) + 1);
+    referers.set(pathname, request.headers.referer ?? null);
     active += 1;
     maximumActive = Math.max(maximumActive, active);
 
@@ -50,6 +52,7 @@ async function createServer() {
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     attempts,
+    referers,
     getMaximumActive: () => maximumActive,
     close: () => new Promise((resolve) => server.close(resolve))
   };
@@ -82,6 +85,28 @@ test("格式、重定向、重试和单张失败不会终止整批任务", async
   assert.equal(server.attempts.get("/fail"), 3);
   assert.equal(progress.some((item) => item.itemId === "flaky" && item.state === "retrying"), true);
   assert.equal(progress.some((item) => item.itemId === "fail" && item.state === "failed"), true);
+});
+
+test("正式下载按图片上下文携带来源页Referer，不需要时不添加", async (context) => {
+  const directory = await createDirectory();
+  const server = await createServer();
+  context.after(async () => {
+    await server.close();
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const manager = new DownloadManager({ maxAttempts: 1 });
+  const sourcePage = `${server.baseUrl}/gallery`;
+  const result = await manager.start({
+    directory,
+    startNumber: 1,
+    items: [
+      { id: "with", url: `${server.baseUrl}/jpeg`, sourcePage, format: "JPG", order: 0 },
+      { id: "without", url: `${server.baseUrl}/png`, sourcePage: null, format: "PNG", order: 1 }
+    ]
+  });
+  assert.equal(result.successCount, 2);
+  assert.equal(server.referers.get("/jpeg"), sourcePage);
+  assert.equal(server.referers.get("/png"), null);
 });
 
 test("冲突检查不会覆盖原文件", async (context) => {

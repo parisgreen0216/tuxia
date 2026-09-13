@@ -102,6 +102,7 @@ function createDownloadPlan(items, startNumber) {
       return {
         id: item.id,
         url: item.url,
+        sourcePage: item.sourcePage ?? null,
         order: item.order,
         queueIndex,
         assignedNumber,

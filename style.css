@@ -39,6 +39,11 @@ button { cursor: pointer; }
 .btn.compact { height: 34px; padding: 0 13px; border-radius: 9px; font-size: 12px; }
 .hint { margin: 14px 0 28px; color: #66666f; font-size: 12px; }
 .browser-entry { margin: -15px 0 24px; }
+.collection-failure { width: min(540px, calc(100% - 32px)); margin: -10px 0 24px; padding: 14px 16px; border: 1px solid #3b2f31; border-radius: 12px; background: #171214; color: #d8cfd1; text-align: left; }
+.collection-failure strong, .collection-failure span { display: block; }
+.collection-failure strong { margin-bottom: 4px; color: #fff; }
+.collection-failure span { margin-bottom: 12px; color: #a99da0; font-size: 13px; }
+.collection-failure > div { display: flex; gap: 8px; }
 .examples { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 8px; color: var(--muted); font-size: 12px; }
 .example-btn, .tab, .chip { border: 1px solid var(--line); border-radius: 999px; background: transparent; color: #aaaab3; padding: 7px 12px; }
 .example-btn:hover, .tab:hover, .chip:hover, .tab.active, .chip.active { background: var(--panel-2); color: var(--text); border-color: #4a4a52; }

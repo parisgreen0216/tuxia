@@ -4,6 +4,7 @@ const api = {
   isDesktop: true,
   platform: process.platform,
   electronVersion: process.versions.electron,
+  fetchPageHtml: (url) => ipcRenderer.invoke("pages:fetch-html", { url }),
   probeImageCandidates: (payload) => ipcRenderer.invoke("images:probe", payload),
   getThumbnailSize: () => ipcRenderer.invoke("preferences:get-thumbnail-size"),
   setThumbnailSize: (value) => ipcRenderer.invoke("preferences:set-thumbnail-size", value),

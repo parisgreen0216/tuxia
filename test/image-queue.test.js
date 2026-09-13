@@ -91,3 +91,12 @@ test("300张队列可连续排序且顺序稳定", () => {
   assert.deepEqual(queue.getAll().map((item) => item.order), Array.from({ length: 300 }, (_, index) => index));
   assert.equal(queue.getSelected().length, 300);
 });
+
+test("候选请求保留图片来源页且按URL去重", () => {
+  const sourcePage = "https://example.com/article";
+  const queue = new ImageQueue([
+    createImageEntry({ id: "a", url: "https://img.example/a.jpg", sourcePage }),
+    createImageEntry({ id: "b", url: "https://img.example/a.jpg", sourcePage })
+  ]);
+  assert.deepEqual(queue.getCandidateRequests(), [{ url: "https://img.example/a.jpg", sourcePage }]);
+});

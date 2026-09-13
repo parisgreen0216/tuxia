@@ -198,7 +198,8 @@ class DownloadManager {
         signal: controller.signal,
         headers: {
           Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8,*/*;q=0.1",
-          "User-Agent": "Tuxia/0.2"
+          "User-Agent": "Tuxia/0.5",
+          ...(entry.sourcePage ? { Referer: entry.sourcePage } : {})
         }
       });
       if (!response.ok) throw new DownloadError(`HTTP ${response.status}`, "http-error");

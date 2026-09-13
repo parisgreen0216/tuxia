@@ -55,6 +55,7 @@ export function createImageEntry(input) {
   return {
     id: input.id ?? createImageId(),
     url: input.url,
+    sourcePage: input.sourcePage ?? null,
     candidates,
     width: input.width ?? null,
     height: input.height ?? null,

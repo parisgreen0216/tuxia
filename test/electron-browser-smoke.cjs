@@ -7,6 +7,8 @@ const { pathToFileURL } = require("node:url");
 const { BrowserModeController } = require("../src/main/browser-mode.cjs");
 const { DownloadManager } = require("../src/main/download-manager.cjs");
 const { ImageProbeService } = require("../src/main/image-probe.cjs");
+const { PageFetcher } = require("../src/main/page-fetcher.cjs");
+const { DOMParser } = require("linkedom");
 
 function pngHeader(width, height) {
   const header = Buffer.alloc(24);
@@ -20,6 +22,11 @@ function pngHeader(width, height) {
 
 async function run() {
   const server = http.createServer((request, response) => {
+    if (request.url === "/redirect") {
+      response.writeHead(302, { Location: "/gallery" });
+      response.end();
+      return;
+    }
     if (request.url === "/gallery") {
       const images = Array.from({ length: 20 }, (_, index) => `<a href="/original/${index}"><img src="/thumb/${index}.png" alt="图${index}"></a>`).join("");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -40,6 +47,7 @@ async function run() {
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-5a-download-"));
+  const normalOutputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-normal-download-"));
   const sentContexts = [];
   const hostWindow = new BrowserWindow({ show: false, width: 1000, height: 700 });
   const controller = new BrowserModeController({
@@ -50,6 +58,28 @@ async function run() {
   });
 
   try {
+    const page = await new PageFetcher({ userAgent: "Mozilla/5.0 Chrome/ElectronSmoke" }).fetchHtml(`${baseUrl}/redirect`);
+    const { collectImagesFromHtml } = await import(pathToFileURL(path.join(__dirname, "../src/renderer/collector.js")).href);
+    const normalCollected = collectImagesFromHtml(page.html, page.finalUrl, { parser: new DOMParser() });
+    if (page.finalUrl !== `${baseUrl}/gallery` || normalCollected.images.length !== 20
+      || normalCollected.images.some((item) => item.sourcePage !== page.finalUrl)) {
+      throw new Error("主进程HTML直取、重定向或来源页传递错误");
+    }
+    const normalProbe = new ImageProbeService({ concurrency: 6 });
+    const normalProbeResult = await normalProbe.probeBatch(
+      normalCollected.images.map((item) => ({ url: item.url, sourcePage: item.sourcePage })),
+      "normal-smoke"
+    );
+    const normalManager = new DownloadManager({ concurrency: 3, maxAttempts: 1 });
+    const normalDownload = await normalManager.start({
+      directory: normalOutputDirectory,
+      startNumber: 1,
+      items: normalCollected.images.slice(0, 3)
+    });
+    if (normalProbeResult.results.filter((item) => item.ok).length !== 20 || normalDownload.successCount !== 3) {
+      throw new Error("普通模式尺寸探测或下载链路错误");
+    }
+
     controller.setBounds({ x: 0, y: 60, width: 1000, height: 520 });
     await controller.open(`${baseUrl}/gallery`);
     const security = await controller.view.webContents.executeJavaScript(`({
@@ -139,7 +169,10 @@ async function run() {
       downloaded: result.successCount,
       firstFilename: files[0],
       lastFilename: files.at(-1),
-      viewDestroyed: finalContents.isDestroyed()
+      viewDestroyed: finalContents.isDestroyed(),
+      normalPageImages: normalCollected.images.length,
+      normalProbed: normalProbeResult.results.filter((item) => item.ok).length,
+      normalDownloaded: normalDownload.successCount
     };
     process.stdout.write(`${JSON.stringify(summary)}\n`);
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -147,6 +180,7 @@ async function run() {
     controller.close();
     hostWindow.destroy();
     await fs.rm(outputDirectory, { recursive: true, force: true });
+    await fs.rm(normalOutputDirectory, { recursive: true, force: true });
     await new Promise((resolve) => server.close(resolve));
   }
 }

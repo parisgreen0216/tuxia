@@ -57,7 +57,8 @@ export function createUI(queue) {
     closeComplete: $("#closeCompleteBtn"), preview: $("#imagePreview"), previewImage: $("#previewImage"),
     previewSequence: $("#previewSequence"), previewDimensions: $("#previewDimensions"), previewFlags: $("#previewFlags"),
     previewZoom: $("#previewZoom"), previewSelection: $("#previewSelectionBtn"), previewPrevious: $("#previewPreviousBtn"),
-    previewNext: $("#previewNextBtn"), previewClose: $("#previewCloseBtn"), previewStage: $("#previewStage")
+    previewNext: $("#previewNextBtn"), previewClose: $("#previewCloseBtn"), previewStage: $("#previewStage"),
+    collectionFailure: $("#collectionFailure"), collectionFailureMessage: $("#collectionFailureMessage")
   };
 
   const previewState = new PreviewState(queue);
@@ -249,6 +250,8 @@ export function createUI(queue) {
   function showHero() { elements.results.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.hero.classList.remove("hidden"); }
   function showLoading() { elements.hero.classList.add("hidden"); elements.results.classList.add("hidden"); elements.loading.classList.remove("hidden"); elements.hint.textContent = "正在读取网页内容"; }
   function showResults() { elements.hero.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.results.classList.remove("hidden"); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function showCollectionFailure(message) { elements.collectionFailureMessage.textContent = message; elements.collectionFailure.classList.remove("hidden"); }
+  function hideCollectionFailure() { elements.collectionFailure.classList.add("hidden"); }
 
   function bind(nextHandlers) {
     handlers = nextHandlers;
@@ -341,6 +344,7 @@ export function createUI(queue) {
 
   return {
     bind, render, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults, showProgress, showComplete,
+    showCollectionFailure, hideCollectionFailure,
     updateDownloadSummary, updateImageCard, setProbeProgress, setThumbnailSize: (value) => applyThumbnailSize(value, false),
     getThumbnailSize: () => thumbnailSize, getDirectoryInfo: () => directoryInfo,
     setTitle: (title) => { elements.title.textContent = title; }, showError: (message) => window.alert(message),

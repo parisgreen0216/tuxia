@@ -1,0 +1,15 @@
+function desktopApi() {
+  if (!window.tuxiaDesktop?.isDesktop) throw new Error("网页读取只能在图匣桌面版中使用");
+  return window.tuxiaDesktop;
+}
+
+export async function fetchPageHtml(url) {
+  const result = await desktopApi().fetchPageHtml(url);
+  if (!result?.ok) {
+    const error = new Error(result?.error?.message || "页面读取失败");
+    error.code = result?.error?.code || "read-failed";
+    error.status = result?.error?.status;
+    throw error;
+  }
+  return result;
+}

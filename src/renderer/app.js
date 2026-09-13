@@ -1,4 +1,4 @@
-import { collectImagesFromUrl } from "./collector.js";
+import { collectImagesFromHtml } from "./collector.js";
 import {
   browserBack,
   browserForward,
@@ -24,6 +24,7 @@ import {
 } from "./downloader.js";
 import { ImageQueue } from "./image-queue.js";
 import { onImageProbeProgress, probeImageCandidates } from "./image-probe.js";
+import { fetchPageHtml } from "./page-fetcher.js";
 import { createUI } from "./ui.js";
 import { normalizeUrl } from "./url-utils.js";
 
@@ -55,15 +56,15 @@ const browserUI = createBrowserUI({
 
 async function startImageProbing() {
   const requestId = `probe-${Date.now()}`;
-  const urls = queue.getCandidateUrls();
+  const requests = queue.getCandidateRequests();
   activeProbeRequestId = requestId;
-  ui.setProbeProgress(0, urls.length);
+  ui.setProbeProgress(0, requests.length);
   try {
-    const result = await probeImageCandidates(urls, requestId);
+    const result = await probeImageCandidates(requests, requestId);
     if (activeProbeRequestId !== requestId || !result.ok || result.canceled) return;
-    ui.setProbeProgress(result.results.length, urls.length);
+    ui.setProbeProgress(result.results.length, requests.length);
   } catch {
-    if (activeProbeRequestId === requestId) ui.setProbeProgress(0, urls.length);
+    if (activeProbeRequestId === requestId) ui.setProbeProgress(0, requests.length);
   }
 }
 
@@ -78,8 +79,11 @@ async function startCollection(rawUrl) {
   }
 
   ui.showLoading();
+  ui.hideCollectionFailure();
   try {
-    const result = await collectImagesFromUrl(targetUrl);
+    const page = await fetchPageHtml(targetUrl);
+    currentSourceUrl = page.finalUrl;
+    const result = collectImagesFromHtml(page.html, page.finalUrl);
     queue.replace(result.images);
     currentResult = null;
     ui.setTitle(result.title);
@@ -90,7 +94,7 @@ async function startCollection(rawUrl) {
   } catch (error) {
     ui.showHero();
     const message = error?.message || "收图失败";
-    ui.showError(`${message}。部分网站会阻止跨域读取，请换一个页面试试。`);
+    ui.showCollectionFailure(message);
   }
 }
 
@@ -240,6 +244,9 @@ ui.bind({
   onOpenDirectory: openDirectory,
   onThumbnailSizeChange: (size) => window.tuxiaDesktop.setThumbnailSize(size)
 });
+
+document.querySelector("#collectionRetryBtn").addEventListener("click", () => startCollection(document.querySelector("#urlInput").value));
+document.querySelector("#collectionBrowserBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));
 
 document.querySelector("#browserModeBtn").addEventListener("click", () => enterBrowserMode());
 document.querySelector("#browserModeHeroBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));

@@ -52,6 +52,18 @@ export class ImageQueue {
     return [...new Set(this.items.flatMap((item) => item.candidates.map((candidate) => candidate.url)))];
   }
 
+  getCandidateRequests() {
+    const requests = new Map();
+    for (const item of this.getAll()) {
+      for (const candidate of item.candidates) {
+        if (!requests.has(candidate.url)) {
+          requests.set(candidate.url, { url: candidate.url, sourcePage: item.sourcePage ?? null });
+        }
+      }
+    }
+    return [...requests.values()];
+  }
+
   hasSelected() {
     return this.items.some((item) => item.selected);
   }

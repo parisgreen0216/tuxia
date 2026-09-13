@@ -1,8 +1,5 @@
 import { createCandidate, deduplicateCandidates, parseSrcset, resolveEntryCandidates } from "./candidate-utils.js";
 import { createImageEntry } from "./image-model.js";
-import { normalizeUrl } from "./url-utils.js";
-
-const ALL_ORIGINS_RAW = "https://api.allorigins.win/raw?url=";
 const IMAGE_LINK_PATTERN = /\.(?:avif|bmp|gif|heic|heif|ico|jpe?g|png|svg|tiff?|webp)$/i;
 
 const numericAttribute = (node, name) => {
@@ -104,6 +101,7 @@ export function collectImageGroupsFromDocument(doc, baseUrl) {
       url: best.url,
       alt: group.alt,
       order,
+      sourcePage: baseUrl,
       candidates: group.candidates
     }));
   });
@@ -137,18 +135,12 @@ export function collectImagesFromDocument(doc, baseUrl) {
   return collectImageGroupsFromDocument(doc, baseUrl).images;
 }
 
-export async function collectImagesFromUrl(rawUrl, options = {}) {
-  const targetUrl = normalizeUrl(rawUrl);
-  const fetchImpl = options.fetchImpl ?? fetch;
+export function collectImagesFromHtml(html, finalUrl, options = {}) {
   const parser = options.parser ?? new DOMParser();
-  const response = await fetchImpl(`${ALL_ORIGINS_RAW}${encodeURIComponent(targetUrl)}`);
-  if (!response.ok) throw new Error("网页读取失败");
-
-  const html = await response.text();
   const doc = parser.parseFromString(html, "text/html");
-  const collected = collectImageGroupsFromDocument(doc, targetUrl);
+  const collected = collectImageGroupsFromDocument(doc, finalUrl);
   return {
-    targetUrl,
+    targetUrl: finalUrl,
     title: doc.title || "图片结果",
     ...collected
   };

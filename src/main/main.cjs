@@ -4,6 +4,7 @@ const { BrowserModeController } = require("./browser-mode.cjs");
 const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
+const { PageFetcher } = require("./page-fetcher.cjs");
 const { createSettingsStore, normalizeThumbnailSize } = require("./settings.cjs");
 
 let mainWindow = null;
@@ -11,6 +12,10 @@ let currentDirectory = null;
 let thumbnailSize = "small";
 let settingsStore = null;
 let browserController = null;
+
+const pageFetcher = new PageFetcher({
+  userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`
+});
 
 async function persistSettings() {
   await settingsStore.write({
@@ -44,6 +49,7 @@ function errorResult(error) {
     error: {
       code: error?.code || "unexpected-error",
       message: error?.message || "操作失败",
+      status: error?.status ?? null,
       conflicts: error?.conflicts || []
     }
   };
@@ -73,6 +79,25 @@ async function describeDirectory(directory) {
   }
 }
 
+function sanitizeHttpUrl(value, message) {
+  if (value === null || value === undefined || value === "") return null;
+  const url = new URL(value);
+  if (!["http:", "https:"].includes(url.protocol)) {
+    throw Object.assign(new Error(message), { code: "invalid-url" });
+  }
+  return url.href;
+}
+
+function sanitizeSourcePage(value) {
+  const href = sanitizeHttpUrl(value, "来源页面必须使用 HTTP 或 HTTPS");
+  if (!href) return null;
+  const url = new URL(href);
+  url.username = "";
+  url.password = "";
+  url.hash = "";
+  return url.href;
+}
+
 function sanitizeItems(items) {
   if (!Array.isArray(items) || items.length === 0 || items.length > 10_000) {
     throw Object.assign(new Error("待下载图片数量无效"), { code: "invalid-request" });
@@ -85,26 +110,39 @@ function sanitizeItems(items) {
     return {
       id: String(item.id),
       url: url.href,
+      sourcePage: sanitizeSourcePage(item.sourcePage),
       format: typeof item.format === "string" ? item.format : null,
       order: Number.isFinite(item.order) ? item.order : index
     };
   });
 }
 
-function sanitizeImageUrls(urls) {
-  if (!Array.isArray(urls) || urls.length > 5_000) {
+function sanitizeImageRequests(requests) {
+  if (!Array.isArray(requests) || requests.length > 5_000) {
     throw Object.assign(new Error("图片候选数量无效"), { code: "invalid-request" });
   }
-  return urls.map((value) => {
-    const url = new URL(value);
-    if (!["http:", "https:"].includes(url.protocol)) {
-      throw Object.assign(new Error("图片地址必须使用 HTTP 或 HTTPS"), { code: "invalid-url" });
-    }
-    return url.href;
+  return requests.map((value) => {
+    const request = typeof value === "string" ? { url: value, sourcePage: null } : value;
+    if (!request?.url) throw Object.assign(new Error("图片地址无效"), { code: "invalid-url" });
+    return {
+      url: sanitizeHttpUrl(request?.url, "图片地址必须使用 HTTP 或 HTTPS"),
+      sourcePage: sanitizeSourcePage(request?.sourcePage)
+    };
   });
 }
 
 function registerIpcHandlers() {
+  ipcMain.handle("pages:fetch-html", async (event, payload) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) {
+        throw Object.assign(new Error("网页读取请求来源无效"), { code: "forbidden" });
+      }
+      return await pageFetcher.fetchHtml(payload?.url);
+    } catch (error) {
+      console.error("[page-fetch]", error?.cause || error);
+      return errorResult(error);
+    }
+  });
   ipcMain.handle("folders:get-current", () => describeDirectory(currentDirectory));
   ipcMain.handle("preferences:get-thumbnail-size", () => thumbnailSize);
   ipcMain.handle("preferences:set-thumbnail-size", async (_event, value) => {
@@ -135,7 +173,7 @@ function registerIpcHandlers() {
   ipcMain.handle("images:probe", async (_event, payload) => {
     try {
       return await imageProbeService.probeBatch(
-        sanitizeImageUrls(payload?.urls),
+        sanitizeImageRequests(payload?.requests ?? payload?.urls),
         String(payload?.requestId ?? "")
       );
     } catch (error) {

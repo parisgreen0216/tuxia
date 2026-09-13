@@ -6,6 +6,7 @@ test("创建统一图片条目并填充第一阶段默认字段", () => {
   const item = createImageEntry({
     id: "image-1",
     url: "https://example.com/photo.webp",
+    sourcePage: null,
     alt: "示例图片",
     order: 3
   });
@@ -13,6 +14,7 @@ test("创建统一图片条目并填充第一阶段默认字段", () => {
   assert.deepEqual(item, {
     id: "image-1",
     url: "https://example.com/photo.webp",
+    sourcePage: null,
     candidates: [{
       url: "https://example.com/photo.webp",
       sourceType: "src",

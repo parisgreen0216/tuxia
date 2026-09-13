@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https:; connect-src http: https:; object-src 'none'; base-uri 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
   <title>图匣 · Page Image Folders</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>" />
   <link rel="stylesheet" href="style.css" />
@@ -31,7 +31,7 @@
         <p class="eyebrow">PAGE IMAGE FOLDERS</p>
         <h1 class="title">图匣</h1>
         <p class="desc">
-          把网页上的图片收进文件夹。按用途、格式或尺寸整理，再打包下载。
+          把网页上的图片收进文件夹。按用途、格式或尺寸整理，再编号下载。
         </p>
 
         <div class="input-row">
@@ -53,6 +53,15 @@
         </p>
 
         <button class="btn ghost compact browser-entry" id="browserModeHeroBtn">浏览器模式</button>
+
+        <div class="collection-failure hidden" id="collectionFailure" role="alert">
+          <strong>普通抓取失败</strong>
+          <span id="collectionFailureMessage">页面读取失败</span>
+          <div>
+            <button class="btn ghost compact" id="collectionRetryBtn">重试</button>
+            <button class="btn primary compact" id="collectionBrowserBtn">使用浏览器模式</button>
+          </div>
+        </div>
 
         <div class="examples">
           <span class="examples-label">试试这些页面：</span>

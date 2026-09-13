@@ -23,7 +23,7 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
 
   assert.deepEqual(Object.keys(exposed).sort(), [
     "browserBack", "browserForward", "browserReload", "chooseDownloadDirectory", "closeBrowserMode",
-    "electronVersion", "getDownloadDirectory", "getThumbnailSize", "isDesktop", "navigateBrowser",
+    "electronVersion", "fetchPageHtml", "getDownloadDirectory", "getThumbnailSize", "isDesktop", "navigateBrowser",
     "onBrowserImageContext", "onBrowserState", "onDownloadProgress", "onImageProbeProgress",
     "openBrowserMode", "openDownloadDirectory", "platform", "probeImageCandidates",
     "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setThumbnailSize",
@@ -32,4 +32,19 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   assert.equal(/require\(["']node:fs/.test(source), false);
   assert.equal("readFile" in exposed, false);
   assert.equal("writeFile" in exposed, false);
+  assert.equal("fetch" in exposed, false);
+  assert.equal("request" in exposed, false);
+});
+
+test("主页面CSP禁止渲染进程绕过IPC直接发起网络连接", () => {
+  const source = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.match(source, /connect-src 'none'/);
+});
+
+test("网页读取IPC只接收URL并校验调用方，不开放请求头控制", () => {
+  const preload = fs.readFileSync(new URL("../src/main/preload.cjs", import.meta.url), "utf8");
+  const main = fs.readFileSync(new URL("../src/main/main.cjs", import.meta.url), "utf8");
+  assert.match(preload, /fetchPageHtml:\s*\(url\).*pages:fetch-html.*\{ url \}/);
+  assert.equal(/fetchPageHtml:\s*\([^)]*headers/.test(preload), false);
+  assert.match(main, /pages:fetch-html[\s\S]*event\.sender !== mainWindow\.webContents/);
 });

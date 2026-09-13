@@ -3,8 +3,8 @@ function desktopApi() {
   return window.tuxiaDesktop;
 }
 
-export function probeImageCandidates(urls, requestId) {
-  return desktopApi().probeImageCandidates({ urls, requestId });
+export function probeImageCandidates(requests, requestId) {
+  return desktopApi().probeImageCandidates({ requests, requestId });
 }
 
 export function onImageProbeProgress(callback) {

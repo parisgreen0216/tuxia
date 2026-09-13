@@ -30,6 +30,23 @@ test("300 个尺寸探测任务并发受控且单张失败不影响批次", asyn
   assert.equal(progress.at(-1).completed, 300);
 });
 
+test("尺寸探测只在合法上下文提供时携带来源页 Referer", async () => {
+  const calls = [];
+  const service = new ImageProbeService({
+    probeImpl: async (url, options) => {
+      calls.push({ url, headers: options.headers });
+      return { width: 1200, height: 800, type: "jpg" };
+    }
+  });
+  await service.probeBatch([
+    { url: "https://images.example/a.jpg", sourcePage: "https://site.example/article" },
+    { url: "https://images.example/b.jpg", sourcePage: null }
+  ], "referer-test");
+
+  assert.equal(calls[0].headers.Referer, "https://site.example/article");
+  assert.equal("Referer" in calls[1].headers, false);
+});
+
 test("真实流式探测取得 PNG 尺寸时不会读取完整大响应", async (context) => {
   let bytesWritten = 0;
   const pngHeader = Buffer.alloc(24);

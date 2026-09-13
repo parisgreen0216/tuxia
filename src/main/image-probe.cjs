@@ -9,15 +9,19 @@ class ImageProbeService {
     this.generation = 0;
   }
 
-  async probeOne(url) {
+  async probeOne(value) {
+    const request = typeof value === "string" ? { url: value, sourcePage: null } : value;
+    const { url, sourcePage } = request;
     try {
+      const headers = {
+        Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8,*/*;q=0.1",
+        "User-Agent": "Tuxia/0.5"
+      };
+      if (sourcePage) headers.Referer = sourcePage;
       const result = await this.probe(url, {
         timeout: this.timeoutMs,
         maxRedirects: 5,
-        headers: {
-          Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.8,*/*;q=0.1",
-          "User-Agent": "Tuxia/0.3"
-        }
+        headers
       });
       const width = Number(result.width);
       const height = Number(result.height);
@@ -37,25 +41,28 @@ class ImageProbeService {
     }
   }
 
-  async probeBatch(urls, requestId) {
+  async probeBatch(requests, requestId) {
     const generation = ++this.generation;
-    const uniqueUrls = [...new Set(urls)];
-    const results = new Array(uniqueUrls.length);
+    const uniqueRequests = [...new Map(requests.map((value) => {
+      const request = typeof value === "string" ? { url: value, sourcePage: null } : value;
+      return [request.url, request];
+    })).values()];
+    const results = new Array(uniqueRequests.length);
     let cursor = 0;
     let completed = 0;
 
     const worker = async () => {
-      while (cursor < uniqueUrls.length && generation === this.generation) {
+      while (cursor < uniqueRequests.length && generation === this.generation) {
         const index = cursor;
         cursor += 1;
-        const result = await this.probeOne(uniqueUrls[index]);
+        const result = await this.probeOne(uniqueRequests[index]);
         results[index] = result;
         completed += 1;
-        this.onProgress({ requestId, completed, total: uniqueUrls.length, result });
+        this.onProgress({ requestId, completed, total: uniqueRequests.length, result });
       }
     };
 
-    await Promise.all(Array.from({ length: Math.min(this.concurrency, uniqueUrls.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(this.concurrency, uniqueRequests.length) }, worker));
     return {
       ok: true,
       requestId,
