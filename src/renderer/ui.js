@@ -34,9 +34,11 @@ function cardMarkup(item, busy) {
   return `
     <article class="card" data-id="${escapeHtml(item.id)}" draggable="${busy ? "false" : "true"}">
       <span class="drag-handle" aria-hidden="true" title="拖动调整顺序">⠿</span>
+      <label class="card-select-hit" data-id="${escapeHtml(item.id)}" title="保留或取消这张图片">
+        <input class="card-select" type="checkbox" draggable="false" data-id="${escapeHtml(item.id)}" ${item.selected ? "checked" : ""} ${busy ? "disabled" : ""}>
+      </label>
       <img class="thumb" loading="lazy" draggable="false" src="${escapeHtml(item.url)}" alt="${escapeHtml(item.alt || "网页图片")}">
       <div class="card-body">
-        <input class="card-select" type="checkbox" draggable="false" data-id="${escapeHtml(item.id)}" ${item.selected ? "checked" : ""} ${busy ? "disabled" : ""}>
         <div class="card-index">#${formatNumber(item.order + 1)}</div>
         <div class="card-name" title="${escapeHtml(item.url)}">${escapeHtml(item.alt || item.url.split("/").pop() || "网页图片")}</div>
         ${cardMetaMarkup(item)}
@@ -71,6 +73,8 @@ export function createUI(queue) {
   let busy = false;
   let startNumberDirty = false;
   let draggedId = null;
+  let dragArmedId = null;
+  let selectionBrush = null;
   let suppressPreviewClick = false;
 
   function updateDownloadSummary() {
@@ -129,6 +133,32 @@ export function createUI(queue) {
     const checkbox = elements.grid.querySelector(`.card[data-id="${selectorId(item.id)}"] .card-select`);
     if (checkbox) checkbox.checked = item.selected;
     updateDownloadSummary();
+  }
+
+  function applyBrushSelection(id) {
+    if (!selectionBrush || selectionBrush.processed.has(id)) return;
+    selectionBrush.processed.add(id);
+    const item = queue.setSelected(id, selectionBrush.selected);
+    if (!item) return;
+    syncCardSelection(item);
+    if (previewState.currentId === item.id) renderPreview();
+  }
+
+  function beginSelectionBrush(id) {
+    if (busy) return;
+    const item = queue.getById(id);
+    if (!item) return;
+    selectionBrush = { selected: !item.selected, processed: new Set() };
+    suppressPreviewClick = true;
+    elements.grid.querySelectorAll(".card").forEach((card) => { card.draggable = false; });
+    applyBrushSelection(id);
+  }
+
+  function endSelectionBrush() {
+    if (!selectionBrush) return;
+    selectionBrush = null;
+    elements.grid.querySelectorAll(".card").forEach((card) => { card.draggable = !busy; });
+    setTimeout(() => { if (!selectionBrush && !draggedId) suppressPreviewClick = false; }, 0);
   }
 
   function renderPreview() {
@@ -314,20 +344,36 @@ export function createUI(queue) {
     });
 
     elements.grid.addEventListener("error", (event) => { if (event.target.matches(".thumb")) event.target.classList.add("load-error"); }, true);
-    elements.grid.addEventListener("change", (event) => {
-      if (!event.target.matches(".card-select")) return;
-      const item = queue.setSelected(event.target.dataset.id, event.target.checked);
-      if (item) syncCardSelection(item);
-      if (previewState.currentId === item?.id) renderPreview();
+    elements.grid.addEventListener("mousedown", (event) => {
+      if (event.button !== 0 || busy) return;
+      const selectionHit = event.target.closest(".card-select-hit");
+      if (selectionHit) {
+        event.preventDefault();
+        dragArmedId = null;
+        beginSelectionBrush(selectionHit.dataset.id);
+        return;
+      }
+      const dragHandle = event.target.closest(".drag-handle");
+      dragArmedId = dragHandle?.closest(".card")?.dataset.id ?? null;
+    });
+    elements.grid.addEventListener("mouseover", (event) => {
+      if (!selectionBrush) return;
+      const card = event.target.closest(".card");
+      if (card) applyBrushSelection(card.dataset.id);
     });
     elements.grid.addEventListener("click", (event) => {
+      if (event.target.closest(".card-select-hit")) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (!event.target.matches(".thumb") || suppressPreviewClick) return;
       const card = event.target.closest(".card");
       if (card) openPreview(card.dataset.id);
     });
     elements.grid.addEventListener("dragstart", (event) => {
       const card = event.target.closest(".card");
-      if (!card || busy) { event.preventDefault(); return; }
+      if (!card || busy || selectionBrush || dragArmedId !== card.dataset.id) { event.preventDefault(); return; }
       draggedId = card.dataset.id; suppressPreviewClick = true; card.classList.add("dragging");
       event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", draggedId);
     });
@@ -347,9 +393,12 @@ export function createUI(queue) {
       clearDropIndicators();
     });
     elements.grid.addEventListener("dragend", () => {
-      elements.grid.querySelector(".dragging")?.classList.remove("dragging"); clearDropIndicators(); draggedId = null;
-      setTimeout(() => { suppressPreviewClick = false; }, 0);
+      elements.grid.querySelector(".dragging")?.classList.remove("dragging"); clearDropIndicators(); draggedId = null; dragArmedId = null;
+      setTimeout(() => { if (!selectionBrush && !draggedId) suppressPreviewClick = false; }, 0);
     });
+
+    document.addEventListener("mouseup", () => { endSelectionBrush(); dragArmedId = null; });
+    window.addEventListener("blur", () => { endSelectionBrush(); dragArmedId = null; });
 
     elements.previewClose.addEventListener("click", closePreview);
     elements.preview.querySelector("[data-preview-close]").addEventListener("click", closePreview);

@@ -101,7 +101,10 @@ button { cursor: pointer; }
 .quality, .small-image { padding: 3px 6px; border: 1px solid #34343a; border-radius: 999px; color: #a8a8b0; font-size: 10px; }
 .quality.uncertain { border-color: #614f31; color: #d0ad72; }
 .small-image { border-color: #5d3d3d; color: #d29696; }
-.card-select { float: right; accent-color: #fff; }
+.card-select-hit { position: absolute; z-index: 3; top: 5px; right: 5px; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 8px; cursor: pointer; user-select: none; }
+.card-select-hit:hover { background: rgba(9,9,11,.58); }
+.card-select { width: 17px; height: 17px; margin: 0; pointer-events: none; accent-color: #fff; }
+.card-select:disabled { opacity: .5; }
 .drag-handle { position: absolute; top: 7px; left: 7px; z-index: 2; width: 25px; height: 25px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; display: grid; place-items: center; color: #d4d4d8; background: rgba(9,9,11,.74); font-size: 13px; cursor: grab; opacity: .72; }
 .card:hover .drag-handle { opacity: 1; }
 .preview { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; }

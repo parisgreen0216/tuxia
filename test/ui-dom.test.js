@@ -33,6 +33,85 @@ function createHarness() {
   return { document, window, queue, ui, changes, webpChanges };
 }
 
+function mouseEvent(window, type, options = {}) {
+  const event = new window.Event(type, { bubbles: true, cancelable: true });
+  Object.defineProperties(event, {
+    button: { value: options.button ?? 0 },
+    dataTransfer: { value: options.dataTransfer }
+  });
+  return event;
+}
+
+function brushAcross(document, window, ids, repeatId = null) {
+  document.querySelector(`.card[data-id="${ids[0]}"] .card-select-hit`).dispatchEvent(mouseEvent(window, "mousedown"));
+  ids.slice(1).forEach((id) => document.querySelector(`.card[data-id="${id}"]`).dispatchEvent(mouseEvent(window, "mouseover")));
+  if (repeatId) document.querySelector(`.card[data-id="${repeatId}"]`).dispatchEvent(mouseEvent(window, "mouseover"));
+}
+
+test("checkbox视觉尺寸为17px且实际命中区域为30px", () => {
+  const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8");
+  const { document } = createHarness();
+  assert.match(css, /\.card-select-hit\s*\{[^}]*width:\s*30px;[^}]*height:\s*30px;/s);
+  assert.match(css, /\.card-select\s*\{[^}]*width:\s*17px;[^}]*height:\s*17px;/s);
+  assert.ok(document.querySelector('.card[data-id="a"] .card-select-hit .card-select'));
+});
+
+test("单击选择区按第一张原状态选择或取消并实时更新数量", () => {
+  const { document, window, queue } = createHarness();
+  const hit = document.querySelector('.card[data-id="a"] .card-select-hit');
+  hit.dispatchEvent(mouseEvent(window, "mousedown"));
+  document.dispatchEvent(mouseEvent(window, "mouseup"));
+  hit.dispatchEvent(mouseEvent(window, "click"));
+  assert.equal(queue.getById("a").selected, false);
+  assert.equal(document.querySelector('.card[data-id="a"] .card-select').checked, false);
+  assert.equal(document.querySelector("#selectedCount").textContent, "2 张");
+
+  hit.dispatchEvent(mouseEvent(window, "mousedown"));
+  document.dispatchEvent(mouseEvent(window, "mouseup"));
+  assert.equal(queue.getById("a").selected, true);
+  assert.equal(document.querySelector("#selectedCount").textContent, "3 张");
+});
+
+test("连续刷选统一应用目标状态，重复经过和卡片空隙不会反转或结束", () => {
+  const { document, window, queue } = createHarness();
+  brushAcross(document, window, ["a", "b", "c"], "b");
+  document.querySelector("#imageGrid").dispatchEvent(mouseEvent(window, "mouseover"));
+  document.querySelector('.card[data-id="a"]').dispatchEvent(mouseEvent(window, "mouseover"));
+  assert.deepEqual(queue.getAll().map((item) => item.selected), [false, false, false]);
+  document.dispatchEvent(mouseEvent(window, "mouseup"));
+  document.querySelector('.card[data-id="c"]').dispatchEvent(mouseEvent(window, "mouseover"));
+  assert.deepEqual(queue.getAll().map((item) => item.selected), [false, false, false]);
+
+  brushAcross(document, window, ["a", "c", "b"], "a");
+  document.dispatchEvent(mouseEvent(window, "mouseup"));
+  assert.deepEqual(queue.getAll().map((item) => item.selected), [true, true, true]);
+});
+
+test("刷选、左上角排序把手和图片主体预览互不冲突", async () => {
+  const { document, window, queue } = createHarness();
+  const source = document.querySelector('.card[data-id="c"]');
+  const dataTransfer = { effectAllowed: "", dropEffect: "", setData() {} };
+
+  source.querySelector(".card-select-hit").dispatchEvent(mouseEvent(window, "mousedown"));
+  const blockedDrag = mouseEvent(window, "dragstart", { dataTransfer });
+  source.dispatchEvent(blockedDrag);
+  source.querySelector(".thumb").dispatchEvent(mouseEvent(window, "click"));
+  assert.equal(blockedDrag.defaultPrevented, true);
+  assert.equal(document.querySelector("#imagePreview").classList.contains("hidden"), true);
+  assert.equal(queue.getById("c").selected, false);
+  document.dispatchEvent(mouseEvent(window, "mouseup"));
+
+  source.querySelector(".drag-handle").dispatchEvent(mouseEvent(window, "mousedown"));
+  const allowedDrag = mouseEvent(window, "dragstart", { dataTransfer });
+  source.dispatchEvent(allowedDrag);
+  assert.equal(allowedDrag.defaultPrevented, false);
+  source.dispatchEvent(mouseEvent(window, "dragend", { dataTransfer }));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  source.querySelector(".thumb").dispatchEvent(mouseEvent(window, "click"));
+  assert.equal(document.querySelector("#imagePreview").classList.contains("hidden"), false);
+});
+
 test("三档切换只改变网格布局并保持勾选、顺序和DOM卡片", () => {
   const { document, window, queue, changes } = createHarness();
   const initialCards = [...document.querySelectorAll(".card")];
@@ -110,6 +189,7 @@ test("卡片拖放事件显示插入反馈并将顺序写回队列", () => {
     return value;
   };
 
+  source.querySelector(".drag-handle").dispatchEvent(mouseEvent(window, "mousedown"));
   source.dispatchEvent(event("dragstart"));
   target.dispatchEvent(event("dragover", { x: 10, y: 10 }));
   assert.equal(target.classList.contains("drop-before"), true);
@@ -142,4 +222,34 @@ test("300张卡片切换三档并完成多次排序无明显异常", () => {
   assert.equal(document.querySelector("#imageGrid").dataset.thumbnailSize, "small");
   assert.deepEqual(queue.getAll().map((item) => item.order), Array.from({ length: 300 }, (_, index) => index));
   assert.ok(elapsed < 3000, `300张渲染和整理耗时 ${elapsed.toFixed(0)}ms`);
+});
+
+test("120张图片跨行刷选后筛选、缩略图切换和后台更新均保持队列状态", () => {
+  const html = fs.readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const { document, window } = parseHTML(html);
+  window.scrollY = 0; window.scrollTo = () => {};
+  globalThis.document = document; globalThis.window = window; globalThis.requestAnimationFrame = (callback) => callback();
+  const queue = new ImageQueue(Array.from({ length: 120 }, (_, order) => createImageEntry({
+    id: `brush-${order}`, order, selected: true, url: `https://example.com/${order}.${order % 2 ? "png" : "jpg"}`,
+    format: order % 2 ? "PNG" : "JPG"
+  })));
+  const ui = createUI(queue);
+  ui.bind({ onStart() {}, onDownload() {}, onChooseDirectory() {}, onOpenDirectory() {}, onRetryFailures() {}, onThumbnailSizeChange() {} });
+  ui.render();
+
+  const ids = Array.from({ length: 20 }, (_, index) => `brush-${9 + index}`);
+  brushAcross(document, window, ids, "brush-12");
+  document.dispatchEvent(mouseEvent(window, "mouseup"));
+  assert.equal(queue.getSelected().length, 100);
+  assert.ok(ids.every((id) => queue.getById(id).selected === false));
+
+  document.querySelector('[data-format="PNG"]').dispatchEvent(new window.Event("click", { bubbles: true }));
+  document.querySelector('[data-format="all"]').dispatchEvent(new window.Event("click", { bubbles: true }));
+  ui.setThumbnailSize("large"); ui.setThumbnailSize("small");
+  const target = queue.getById("brush-12");
+  const [updated] = queue.applyProbeResult({ url: target.url, ok: true, width: 6000, height: 4000, format: "png" });
+  ui.updateImageCard(updated);
+  assert.equal(queue.getSelected().length, 100);
+  assert.ok(ids.every((id) => queue.getById(id).selected === false));
+  assert.equal(Boolean(document.querySelector('.card[data-id="brush-12"] .card-select').checked), false);
 });
