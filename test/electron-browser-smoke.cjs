@@ -80,6 +80,28 @@ async function run() {
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const hostWindow = new BrowserWindow({ show: true, width: 1000, height: 700 });
+  await hostWindow.loadFile(path.join(__dirname, "..", "index.html"));
+  const browserUiModuleUrl = pathToFileURL(path.join(__dirname, "../src/renderer/browser-ui.js")).href;
+  const initialLayout = await hostWindow.webContents.executeJavaScript(`(async () => {
+    const { createBrowserUI } = await import(${JSON.stringify(browserUiModuleUrl)});
+    const reports = [];
+    const ui = createBrowserUI({
+      onBounds: (bounds) => reports.push(bounds), onBack() {}, onForward() {}, onReload() {}, onNavigate() {},
+      onFinish() {}, onReturn() {}, onStartSelection() {}, onCancelSelection() {}, onStartAutoScroll() {},
+      onStopAutoScroll() {}, onSaveScrollSettings: async (value) => value
+    });
+    globalThis.__tuxiaLayoutSmoke = { reports, ui };
+    ui.show(${JSON.stringify(`${baseUrl}/gallery`)});
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const panel = document.querySelector('#browserScrollSettingsPanel');
+    const viewport = document.querySelector('#browserViewport');
+    const rect = viewport.getBoundingClientRect();
+    return { panelHidden: panel.classList.contains('hidden'), rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, lastReport: reports.at(-1) };
+  })()`);
+  if (!initialLayout.panelHidden || initialLayout.rect.width <= 0 || initialLayout.rect.height <= 0
+    || JSON.stringify(initialLayout.rect) !== JSON.stringify(initialLayout.lastReport)) {
+    throw new Error(`设置面板隐藏时真实网页布局无效：${JSON.stringify(initialLayout)}`);
+  }
   const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-5a-download-"));
   const normalOutputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-normal-download-"));
   const webpOriginalDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-webp-original-"));
@@ -145,8 +167,60 @@ async function run() {
       throw new Error("Electron内WebP保持原格式或转JPG验收失败");
     }
 
-    controller.setBounds({ x: 0, y: 60, width: 1000, height: 520 });
+    controller.setBounds(initialLayout.rect);
     await controller.open(`${baseUrl}/gallery`);
+    if (controller.view.getBounds().height <= 0 || JSON.stringify(controller.view.getBounds()) !== JSON.stringify(initialLayout.rect)) {
+      throw new Error("真实Renderer bounds没有写入WebContentsView");
+    }
+    const renderedPage = await controller.view.webContents.capturePage();
+    if (renderedPage.getSize().width <= 0 || renderedPage.getSize().height <= 0 || renderedPage.toPNG().length < 100) {
+      throw new Error("真实网页区域未能产生有效WebContents截图");
+    }
+
+    const panelLayouts = await hostWindow.webContents.executeJavaScript(`(async () => {
+      const state = globalThis.__tuxiaLayoutSmoke; const panel = document.querySelector('#browserScrollSettingsPanel');
+      const viewport = document.querySelector('#browserViewport');
+      const read = () => { const rect = viewport.getBoundingClientRect(); state.ui.reportBounds(); return { hidden: panel.classList.contains('hidden'), rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height }, report: state.reports.at(-1) }; };
+      panel.classList.remove('hidden');
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); const shown = read();
+      panel.classList.add('hidden');
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); const hiddenAgain = read();
+      return { shown, hiddenAgain };
+    })()`);
+    if (panelLayouts.shown.hidden || !panelLayouts.hiddenAgain.hidden
+      || panelLayouts.shown.rect.height >= panelLayouts.hiddenAgain.rect.height) {
+      throw new Error(`设置面板显隐状态或空间分配错误：${JSON.stringify(panelLayouts)}`);
+    }
+    for (const layout of [panelLayouts.shown, panelLayouts.hiddenAgain]) {
+      if (layout.rect.width <= 0 || layout.rect.height <= 0 || JSON.stringify(layout.rect) !== JSON.stringify(layout.report)) {
+        throw new Error(`设置面板显隐后的真实网页布局无效：${JSON.stringify(panelLayouts)}`);
+      }
+    }
+    controller.setBounds(panelLayouts.hiddenAgain.rect);
+
+    hostWindow.setSize(1120, 760);
+    await waitFor(async () => {
+      const value = await hostWindow.webContents.executeJavaScript(`globalThis.__tuxiaLayoutSmoke.reports.at(-1)`);
+      return value?.width > initialLayout.rect.width && value?.height > 0;
+    }, "窗口缩放后没有上报新的网页区域");
+    const resizedBounds = await hostWindow.webContents.executeJavaScript(`globalThis.__tuxiaLayoutSmoke.reports.at(-1)`);
+    controller.setBounds(resizedBounds);
+    if (JSON.stringify(controller.view.getBounds()) !== JSON.stringify(resizedBounds)) throw new Error("窗口缩放后View bounds不同步");
+
+    hostWindow.maximize();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const maximizedBounds = await hostWindow.webContents.executeJavaScript(`(() => { globalThis.__tuxiaLayoutSmoke.ui.reportBounds(); return globalThis.__tuxiaLayoutSmoke.reports.at(-1); })()`);
+    controller.setBounds(maximizedBounds);
+    if (maximizedBounds.width <= 0 || maximizedBounds.height <= 0 || JSON.stringify(controller.view.getBounds()) !== JSON.stringify(maximizedBounds)) {
+      throw new Error("窗口最大化后View bounds不同步");
+    }
+    hostWindow.unmaximize();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const restoredBounds = await hostWindow.webContents.executeJavaScript(`(() => { globalThis.__tuxiaLayoutSmoke.ui.reportBounds(); return globalThis.__tuxiaLayoutSmoke.reports.at(-1); })()`);
+    controller.setBounds(restoredBounds);
+    if (restoredBounds.width <= 0 || restoredBounds.height <= 0 || JSON.stringify(controller.view.getBounds()) !== JSON.stringify(restoredBounds)) {
+      throw new Error("窗口恢复后View bounds不同步");
+    }
     const security = await controller.view.webContents.executeJavaScript(`({
       nodeRequire: typeof require,
       nodeProcess: typeof process,
@@ -335,7 +409,14 @@ async function run() {
       boxSelected: sentSelections[0].items.length,
       mixedSelected: 13,
       lazyImagesAfterScroll: afterScroll.imageCount,
-      autoScrollFinalY: afterScroll.scrollY
+      autoScrollFinalY: afterScroll.scrollY,
+      layoutHiddenHeight: initialLayout.rect.height,
+      layoutPanelShownHeight: panelLayouts.shown.rect.height,
+      layoutHiddenAgainHeight: panelLayouts.hiddenAgain.rect.height,
+      layoutResized: `${resizedBounds.width}x${resizedBounds.height}`,
+      layoutMaximized: `${maximizedBounds.width}x${maximizedBounds.height}`,
+      layoutRestored: `${restoredBounds.width}x${restoredBounds.height}`,
+      capturedPage: `${renderedPage.getSize().width}x${renderedPage.getSize().height}`
     };
     if (reportPath) await fs.writeFile(reportPath, JSON.stringify(summary), "utf8");
     process.stdout.write(`${JSON.stringify(summary)}\n`);
