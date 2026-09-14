@@ -9,6 +9,7 @@ const { DownloadManager } = require("../src/main/download-manager.cjs");
 const { ImageProbeService } = require("../src/main/image-probe.cjs");
 const { PageFetcher } = require("../src/main/page-fetcher.cjs");
 const { DOMParser } = require("linkedom");
+const sharp = require("sharp");
 const reportArgument = process.argv.find((value) => value.startsWith("--report-path="));
 const reportPath = reportArgument ? reportArgument.slice("--report-path=".length) : null;
 
@@ -30,6 +31,8 @@ async function run() {
     }
     throw new Error(message);
   };
+  const webpFixture = await sharp({ create: { width: 48, height: 32, channels: 4, background: { r: 50, g: 120, b: 190, alpha: 1 } } })
+    .webp({ lossless: true }).toBuffer();
   const server = http.createServer((request, response) => {
     if (request.url === "/redirect") {
       response.writeHead(302, { Location: "/gallery" });
@@ -52,6 +55,17 @@ async function run() {
       </script></body>`);
       return;
     }
+    if (request.url === "/webp-gallery") {
+      const images = Array.from({ length: 20 }, (_, index) => `<img src="/webp/${index}.webp" alt="WebP ${index}">`).join("");
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(`<!doctype html><title>WebP验收页</title>${images}`);
+      return;
+    }
+    if (/^\/webp\/\d+\.webp$/.test(request.url)) {
+      response.writeHead(200, { "Content-Type": "image/webp", "Content-Length": webpFixture.length });
+      response.end(webpFixture);
+      return;
+    }
     const match = request.url.match(/^\/(thumb|original)\/(\d+)(?:\.png)?$/);
     if (match) {
       const large = match[1] === "original";
@@ -68,6 +82,8 @@ async function run() {
   const hostWindow = new BrowserWindow({ show: true, width: 1000, height: 700 });
   const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-5a-download-"));
   const normalOutputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-normal-download-"));
+  const webpOriginalDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-webp-original-"));
+  const webpJpgDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-webp-jpg-"));
   const sentContexts = [];
   const sentSelections = [];
   const assistStates = [];
@@ -103,6 +119,30 @@ async function run() {
     });
     if (normalProbeResult.results.filter((item) => item.ok).length !== 41 || normalDownload.successCount !== 3) {
       throw new Error("普通模式尺寸探测或下载链路错误");
+    }
+
+    const webpPage = await new PageFetcher({ userAgent: "Mozilla/5.0 Chrome/ElectronSmoke" }).fetchHtml(`${baseUrl}/webp-gallery`);
+    const webpCollected = collectImagesFromHtml(webpPage.html, webpPage.finalUrl, { parser: new DOMParser() });
+    if (webpCollected.images.length !== 20 || webpCollected.images.some((item) => item.format !== "WEBP")) {
+      throw new Error("WebP验收页抓取结果错误");
+    }
+    const webpManager = new DownloadManager({ concurrency: 4, maxAttempts: 1 });
+    const webpOriginalResult = await webpManager.start({
+      directory: webpOriginalDirectory, startNumber: 1, items: webpCollected.images, webpSaveMode: "original"
+    });
+    const webpJpgResult = await webpManager.start({
+      directory: webpJpgDirectory, startNumber: 1, items: webpCollected.images, webpSaveMode: "jpg"
+    });
+    const webpOriginalFiles = (await fs.readdir(webpOriginalDirectory)).sort();
+    const webpJpgFiles = (await fs.readdir(webpJpgDirectory)).sort();
+    const convertedMetadata = await sharp(path.join(webpJpgDirectory, "001.jpg")).metadata();
+    if (webpOriginalResult.successCount !== 20 || webpJpgResult.successCount !== 20
+      || !webpOriginalFiles.every((name) => name.endsWith(".webp"))
+      || !webpJpgFiles.every((name) => name.endsWith(".jpg"))
+      || webpOriginalFiles.some((name) => name.endsWith(".part"))
+      || webpJpgFiles.some((name) => name.endsWith(".part"))
+      || convertedMetadata.width !== 48 || convertedMetadata.height !== 32) {
+      throw new Error("Electron内WebP保持原格式或转JPG验收失败");
     }
 
     controller.setBounds({ x: 0, y: 60, width: 1000, height: 520 });
@@ -289,6 +329,9 @@ async function run() {
       normalPageImages: normalCollected.images.length,
       normalProbed: normalProbeResult.results.filter((item) => item.ok).length,
       normalDownloaded: normalDownload.successCount,
+      webpOriginalDownloaded: webpOriginalResult.successCount,
+      webpJpgDownloaded: webpJpgResult.successCount,
+      webpJpgDimensions: `${convertedMetadata.width}x${convertedMetadata.height}`,
       boxSelected: sentSelections[0].items.length,
       mixedSelected: 13,
       lazyImagesAfterScroll: afterScroll.imageCount,
@@ -302,6 +345,8 @@ async function run() {
     hostWindow.destroy();
     await fs.rm(outputDirectory, { recursive: true, force: true });
     await fs.rm(normalOutputDirectory, { recursive: true, force: true });
+    await fs.rm(webpOriginalDirectory, { recursive: true, force: true });
+    await fs.rm(webpJpgDirectory, { recursive: true, force: true });
     await new Promise((resolve) => server.close(resolve));
   }
 }

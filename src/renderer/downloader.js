@@ -11,6 +11,14 @@ export function chooseDownloadDirectory() {
   return desktopApi().chooseDownloadDirectory();
 }
 
+export function getWebpSaveMode() {
+  return desktopApi().getWebpSaveMode();
+}
+
+export function setWebpSaveMode(value) {
+  return desktopApi().setWebpSaveMode(value);
+}
+
 export function startFolderDownload(items, startNumber) {
   return desktopApi().startDownload({
     startNumber,

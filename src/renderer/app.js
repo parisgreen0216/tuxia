@@ -24,10 +24,12 @@ import { createBrowserUI } from "./browser-ui.js";
 import {
   chooseDownloadDirectory,
   getDownloadDirectory,
+  getWebpSaveMode,
   onDownloadProgress,
   openDownloadDirectory,
   resolveDownloadFailures,
   retryDownloadFailures,
+  setWebpSaveMode,
   startFolderDownload
 } from "./downloader.js";
 import { ImageQueue } from "./image-queue.js";
@@ -261,7 +263,8 @@ ui.bind({
   onDownload: downloadSelected,
   onRetryFailures: retryFailures,
   onOpenDirectory: openDirectory,
-  onThumbnailSizeChange: (size) => window.tuxiaDesktop.setThumbnailSize(size)
+  onThumbnailSizeChange: (size) => window.tuxiaDesktop.setThumbnailSize(size),
+  onWebpSaveModeChange: (mode) => setWebpSaveMode(mode)
 });
 
 document.querySelector("#collectionRetryBtn").addEventListener("click", () => startCollection(document.querySelector("#urlInput").value));
@@ -312,6 +315,10 @@ getDownloadDirectory()
 window.tuxiaDesktop.getThumbnailSize()
   .then((size) => ui.setThumbnailSize(size))
   .catch(() => ui.setThumbnailSize("small"));
+
+getWebpSaveMode()
+  .then((mode) => ui.setWebpSaveMode(mode))
+  .catch(() => ui.setWebpSaveMode("jpg"));
 
 getScrollSettings()
   .then((settings) => browserUI.setScrollSettings(settings))

@@ -2,10 +2,15 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 
 const THUMBNAIL_SIZES = new Set(["small", "medium", "large"]);
+const WEBP_SAVE_MODES = new Set(["original", "jpg"]);
 const DEFAULT_SCROLL_SETTINGS = Object.freeze({ maxSteps: 500, stepDelayMs: 600, stableRounds: 8 });
 
 function normalizeThumbnailSize(value) {
   return THUMBNAIL_SIZES.has(value) ? value : "small";
+}
+
+function normalizeWebpSaveMode(value) {
+  return WEBP_SAVE_MODES.has(value) ? value : "jpg";
 }
 
 function normalizeInteger(value, fallback, minimum, maximum) {
@@ -32,11 +37,12 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
           ? value.lastDownloadDirectory
           : null,
         thumbnailSize: normalizeThumbnailSize(value.thumbnailSize),
-        scrollSettings: normalizeScrollSettings(value.scrollSettings)
+        scrollSettings: normalizeScrollSettings(value.scrollSettings),
+        webpSaveMode: normalizeWebpSaveMode(value.webpSaveMode)
       };
     } catch (error) {
       if (error.code === "ENOENT" || error.name === "SyntaxError") {
-        return { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: normalizeScrollSettings() };
+        return { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: normalizeScrollSettings(), webpSaveMode: "jpg" };
       }
       throw error;
     }
@@ -50,4 +56,4 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
   return { read, write, settingsPath };
 }
 
-module.exports = { DEFAULT_SCROLL_SETTINGS, createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize };
+module.exports = { DEFAULT_SCROLL_SETTINGS, createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, normalizeWebpSaveMode };

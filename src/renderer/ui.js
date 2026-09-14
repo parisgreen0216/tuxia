@@ -49,7 +49,7 @@ export function createUI(queue) {
     hero: $("#hero"), results: $("#results"), loading: $("#loading"), url: $("#urlInput"),
     start: $("#startBtn"), back: $("#backBtn"), download: $("#downloadBtn"), grid: $("#imageGrid"),
     title: $("#pageTitle"), stats: $("#statsText"), hint: $("#loadingHint"), chips: $("#formatChips"),
-    thumbnailSizes: $("#thumbnailSizes"), chooseDirectory: $("#chooseDirectoryBtn"), saveDirectory: $("#saveDirectory"),
+    thumbnailSizes: $("#thumbnailSizes"), webpSaveModes: $("#webpSaveModes"), chooseDirectory: $("#chooseDirectoryBtn"), saveDirectory: $("#saveDirectory"),
     confirmDirectory: $("#confirmDirectory"), selectedCount: $("#selectedCount"), automaticStart: $("#automaticStart"),
     startNumber: $("#startNumber"), progress: $("#downloadProgress"), progressText: $("#progressText"),
     progressDetail: $("#progressDetail"), complete: $("#downloadComplete"), completeSummary: $("#completeSummary"),
@@ -65,6 +65,7 @@ export function createUI(queue) {
   let mode = "format";
   let format = "all";
   let thumbnailSize = "small";
+  let webpSaveMode = "jpg";
   let handlers = {};
   let directoryInfo = { directory: null, available: false, nextNumber: 1 };
   let busy = false;
@@ -84,6 +85,21 @@ export function createUI(queue) {
       `<button class="chip ${format === "all" ? "active" : ""}" data-format="all">全部</button>`,
       ...formats.map((item) => `<button class="chip ${format === item ? "active" : ""}" data-format="${escapeHtml(item)}">${escapeHtml(item)}</button>`)
     ].join("");
+    updateWebpControls();
+  }
+
+  function updateWebpControls() {
+    const available = queue.getAll().some((item) => String(item.format).toLowerCase() === "webp");
+    elements.webpSaveModes.querySelectorAll("[data-webp-save-mode]").forEach((button) => {
+      button.disabled = busy || !available;
+      button.classList.toggle("active", button.dataset.webpSaveMode === webpSaveMode);
+    });
+  }
+
+  function applyWebpSaveMode(value) {
+    webpSaveMode = value === "original" ? "original" : "jpg";
+    updateWebpControls();
+    return webpSaveMode;
   }
 
   function applyThumbnailSize(value, preserveScroll = true) {
@@ -191,6 +207,7 @@ export function createUI(queue) {
       name.insertAdjacentHTML("afterend", cardMetaMarkup(item));
     }
     elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 当前显示 ${elements.grid.querySelectorAll(".card").length} 张`;
+    updateWebpControls();
     if (previewState.currentId === item.id) renderPreview();
   }
 
@@ -220,6 +237,7 @@ export function createUI(queue) {
     elements.chooseDirectory.disabled = busy; elements.back.disabled = busy; elements.startNumber.disabled = busy;
     elements.grid.querySelectorAll(".card").forEach((card) => { card.draggable = !busy; });
     elements.grid.querySelectorAll(".card-select").forEach((checkbox) => { checkbox.disabled = busy; });
+    updateWebpControls();
     updateDownloadSummary();
   }
 
@@ -233,7 +251,8 @@ export function createUI(queue) {
   function showComplete(result) {
     elements.progress.classList.add("hidden"); elements.complete.classList.remove("hidden");
     const range = result.numberRange ? `${formatNumber(result.numberRange.start)}–${formatNumber(result.numberRange.end)}` : "无";
-    elements.completeSummary.textContent = `成功：${result.successCount} 张\n失败：${result.failureCount} 张\n保存位置：${result.directory}\n编号范围：${range}`;
+    const animationNotice = result.dynamicWebpPreservedCount ? `\n动态WebP已保留原格式：${result.dynamicWebpPreservedCount} 张` : "";
+    elements.completeSummary.textContent = `成功：${result.successCount} 张\n失败：${result.failureCount} 张\n保存位置：${result.directory}\n编号范围：${range}${animationNotice}`;
     if (result.failures.length) {
       const suffix = result.preserveGaps === true ? "下载失败，已保留空号" : "下载失败，未保留空号";
       elements.failureList.innerHTML = result.failures.map((item) => `${formatNumber(item.originalNumber)} ${suffix}：${escapeHtml(item.error || "未知错误")}`).join("<br>");
@@ -279,6 +298,19 @@ export function createUI(queue) {
       if (!button) return;
       const size = applyThumbnailSize(button.dataset.thumbnailSize);
       handlers.onThumbnailSizeChange?.(size);
+    });
+    elements.webpSaveModes.addEventListener("click", async (event) => {
+      const button = event.target.closest("[data-webp-save-mode]");
+      if (!button || button.disabled) return;
+      const previous = webpSaveMode;
+      applyWebpSaveMode(button.dataset.webpSaveMode);
+      try {
+        const saved = await handlers.onWebpSaveModeChange?.(webpSaveMode);
+        if (saved) applyWebpSaveMode(saved);
+      } catch (error) {
+        applyWebpSaveMode(previous);
+        window.alert(error?.message || "无法保存WEBP处理设置");
+      }
     });
 
     elements.grid.addEventListener("error", (event) => { if (event.target.matches(".thumb")) event.target.classList.add("load-error"); }, true);
@@ -346,6 +378,7 @@ export function createUI(queue) {
     bind, render, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults, showProgress, showComplete,
     showCollectionFailure, hideCollectionFailure,
     updateDownloadSummary, updateImageCard, setProbeProgress, setThumbnailSize: (value) => applyThumbnailSize(value, false),
+    setWebpSaveMode: applyWebpSaveMode, getWebpSaveMode: () => webpSaveMode,
     getThumbnailSize: () => thumbnailSize, getDirectoryInfo: () => directoryInfo,
     setTitle: (title) => { elements.title.textContent = title; }, showError: (message) => window.alert(message),
     confirm: (message) => window.confirm(message)

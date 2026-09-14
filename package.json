@@ -19,6 +19,7 @@
     "linkedom": "0.18.13"
   },
   "dependencies": {
-    "probe-image-size": "7.4.0"
+    "probe-image-size": "7.4.0",
+    "sharp": "0.34.5"
   }
 }

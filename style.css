@@ -61,6 +61,7 @@ button { cursor: pointer; }
 .tabs, .chips { display: flex; flex-wrap: wrap; gap: 7px; }
 .tab, .chip { padding: 6px 10px; font-size: 12px; }
 .thumbnail-controls { margin-left: auto; }
+.webp-controls button:disabled { opacity: .38; cursor: not-allowed; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; margin-top: 22px; }
 .grid[data-thumbnail-size="small"] { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; }
 .grid[data-thumbnail-size="large"] { grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap: 18px; }

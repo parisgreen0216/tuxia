@@ -12,6 +12,7 @@ const {
   findFilenameConflicts,
   formatNumber
 } = require("./numbering.cjs");
+const { createWebpConverter } = require("./webp-converter.cjs");
 
 class DownloadError extends Error {
   constructor(message, code, details = {}) {
@@ -32,7 +33,8 @@ function publicEntry(entry) {
     extension: entry.extension ?? entry.expectedExtension,
     status: entry.status,
     attempts: entry.attempts,
-    error: entry.error
+    error: entry.error,
+    dynamicWebpPreserved: Boolean(entry.dynamicWebpPreserved)
   };
 }
 
@@ -57,6 +59,7 @@ function summarize(job) {
     numberRange,
     failures: failed.map(publicEntry),
     entries: job.entries.map(publicEntry),
+    dynamicWebpPreservedCount: successful.filter((entry) => entry.dynamicWebpPreserved).length,
     preserveGaps: job.preserveGaps
   };
 }
@@ -88,6 +91,7 @@ class DownloadManager {
     this.maxAttempts = options.maxAttempts ?? 3;
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.onProgress = options.onProgress ?? (() => {});
+    this.webpConverter = options.webpConverter ?? createWebpConverter();
     this.jobs = new Map();
     this.active = false;
   }
@@ -116,19 +120,21 @@ class DownloadManager {
     }
   }
 
-  async start({ directory, startNumber, items }) {
+  async start({ directory, startNumber, items, webpSaveMode = "original" }) {
     if (this.active) throw new DownloadError("已有下载正在进行", "download-active");
     if (!directory || !Array.isArray(items) || items.length === 0) {
       throw new DownloadError("缺少保存目录或待下载图片", "invalid-request");
     }
     this.active = true;
     try {
-      const plan = createDownloadPlan(items, startNumber);
+      const normalizedWebpSaveMode = webpSaveMode === "jpg" ? "jpg" : "original";
+      const plan = createDownloadPlan(items, startNumber, { webpSaveMode: normalizedWebpSaveMode });
       await this.assertNoKnownConflicts(directory, plan);
       const job = {
         id: crypto.randomUUID(),
         directory,
         startNumber,
+        webpSaveMode: normalizedWebpSaveMode,
         preserveGaps: null,
         entries: plan.map((entry) => ({
           ...entry,
@@ -136,7 +142,8 @@ class DownloadManager {
           attempts: 0,
           extension: null,
           error: null,
-          path: null
+          path: null,
+          dynamicWebpPreserved: false
         }))
       };
       this.jobs.clear();
@@ -191,6 +198,7 @@ class DownloadManager {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     let partPath = null;
+    let convertedPartPath = null;
 
     try {
       const response = await this.fetch(entry.url, {
@@ -205,11 +213,30 @@ class DownloadManager {
       if (!response.ok) throw new DownloadError(`HTTP ${response.status}`, "http-error");
       if (!response.body) throw new DownloadError("服务器未返回图片内容", "empty-response");
 
-      const extension = resolveResponseExtension(response, entry);
-      const filename = `${formatNumber(entry.assignedNumber)}.${extension}`;
-      const finalPath = path.join(job.directory, filename);
+      const responseExtension = resolveResponseExtension(response, entry);
       partPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}.part`);
 
+      await pipeline(
+        Readable.fromWeb(response.body),
+        this.fs.createWriteStream(partPath, { flags: "wx" })
+      );
+
+      let completedPartPath = partPath;
+      let extension = responseExtension;
+      entry.dynamicWebpPreserved = false;
+      if (responseExtension === "webp" && job.webpSaveMode === "jpg") {
+        convertedPartPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}-converted.part`);
+        const conversion = await this.webpConverter.convert(partPath, convertedPartPath);
+        if (conversion.animated) {
+          entry.dynamicWebpPreserved = true;
+        } else {
+          completedPartPath = convertedPartPath;
+          extension = "jpg";
+        }
+      }
+
+      const filename = `${formatNumber(entry.assignedNumber)}.${extension}`;
+      const finalPath = path.join(job.directory, filename);
       try {
         await this.fsPromises.access(finalPath);
         throw new DownloadError(`文件已存在：${filename}`, "filename-conflict");
@@ -217,12 +244,8 @@ class DownloadManager {
         if (error.code !== "ENOENT") throw error;
       }
 
-      await pipeline(
-        Readable.fromWeb(response.body),
-        this.fs.createWriteStream(partPath, { flags: "wx" })
-      );
       try {
-        await this.fsPromises.link(partPath, finalPath);
+        await this.fsPromises.link(completedPartPath, finalPath);
       } catch (error) {
         if (error.code === "EEXIST") {
           throw new DownloadError(`文件已存在：${filename}`, "filename-conflict");
@@ -234,14 +257,13 @@ class DownloadManager {
         } catch (accessError) {
           if (accessError.code !== "ENOENT") throw accessError;
         }
-        await this.fsPromises.rename(partPath, finalPath);
-        partPath = null;
+        await this.fsPromises.rename(completedPartPath, finalPath);
+        if (completedPartPath === partPath) partPath = null;
+        if (completedPartPath === convertedPartPath) convertedPartPath = null;
       }
-      if (partPath) {
-        const completedPartPath = partPath;
-        partPath = null;
-        await this.fsPromises.unlink(completedPartPath).catch(() => {});
-      }
+      await this.fsPromises.unlink(completedPartPath).catch(() => {});
+      if (completedPartPath === partPath) partPath = null;
+      if (completedPartPath === convertedPartPath) convertedPartPath = null;
 
       entry.extension = extension;
       entry.filename = filename;
@@ -249,6 +271,7 @@ class DownloadManager {
     } finally {
       clearTimeout(timeout);
       if (partPath) await this.fsPromises.unlink(partPath).catch(() => {});
+      if (convertedPartPath) await this.fsPromises.unlink(convertedPartPath).catch(() => {});
     }
   }
 

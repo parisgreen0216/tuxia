@@ -57,3 +57,13 @@ test("常见 Content-Type 映射到原始图片扩展名", () => {
   assert.equal(extensionFromContentType("image/gif"), "gif");
   assert.equal(extensionFromContentType("image/svg+xml"), "svg");
 });
+
+test("WEBP转JPG计划使用最终JPG扩展名且保持顺序和手动起始编号", () => {
+  const items = [
+    { id: "png", url: "https://x/b.png", format: "PNG", order: 1 },
+    { id: "webp", url: "https://x/a.webp", format: "WEBP", order: 0 }
+  ];
+  const plan = createDownloadPlan(items, 37, { webpSaveMode: "jpg" });
+  assert.deepEqual(plan.map((item) => [item.id, item.filename]), [["webp", "037.jpg"], ["png", "038.png"]]);
+  assert.deepEqual(findFilenameConflicts(plan, ["037.jpg"]), ["037.jpg"]);
+});

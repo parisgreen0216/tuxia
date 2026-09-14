@@ -23,10 +23,10 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
 
   assert.deepEqual(Object.keys(exposed).sort(), [
     "browserBack", "browserForward", "browserReload", "cancelBrowserSelection", "chooseDownloadDirectory", "closeBrowserMode",
-    "electronVersion", "fetchPageHtml", "getDownloadDirectory", "getScrollSettings", "getThumbnailSize", "isDesktop", "navigateBrowser",
+    "electronVersion", "fetchPageHtml", "getDownloadDirectory", "getScrollSettings", "getThumbnailSize", "getWebpSaveMode", "isDesktop", "navigateBrowser",
     "onBrowserAssistState", "onBrowserImageContext", "onBrowserSelectionResult", "onBrowserState", "onDownloadProgress", "onImageProbeProgress",
     "openBrowserMode", "openDownloadDirectory", "platform", "probeImageCandidates",
-    "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setScrollSettings", "setThumbnailSize",
+    "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setScrollSettings", "setThumbnailSize", "setWebpSaveMode",
     "startBrowserAutoScroll", "startBrowserSelection", "startDownload", "stopBrowserAutoScroll", "stopBrowserCapture"
   ]);
   assert.equal(/require\(["']node:fs/.test(source), false);
@@ -34,6 +34,8 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   assert.equal("writeFile" in exposed, false);
   assert.equal("fetch" in exposed, false);
   assert.equal("request" in exposed, false);
+  assert.match(source, /getWebpSaveMode:.*preferences:get-webp-save-mode/);
+  assert.match(source, /setWebpSaveMode:.*preferences:set-webp-save-mode/);
 });
 
 test("主页面CSP禁止渲染进程绕过IPC直接发起网络连接", () => {

@@ -16,18 +16,21 @@ function createHarness() {
   globalThis.requestAnimationFrame = (callback) => callback();
 
   const queue = new ImageQueue(["a", "b", "c"].map((id, order) => createImageEntry({
-    id, order, selected: true, url: `https://example.com/${id}.jpg`,
+    id, order, selected: true, url: `https://example.com/${id}.${order === 1 ? "webp" : "jpg"}`,
+    format: order === 1 ? "WEBP" : "JPG",
     width: 1200 + order, height: 800, originalConfidence: order === 1 ? "uncertain" : "likely",
     mayNotBeOriginal: order === 1, isSmall: order === 2
   })));
   const changes = [];
+  const webpChanges = [];
   const ui = createUI(queue);
   ui.bind({
     onStart() {}, onDownload() {}, onChooseDirectory() {}, onOpenDirectory() {}, onRetryFailures() {},
-    onThumbnailSizeChange: (size) => changes.push(size)
+    onThumbnailSizeChange: (size) => changes.push(size),
+    onWebpSaveModeChange: async (mode) => { webpChanges.push(mode); return mode; }
   });
   ui.render();
-  return { document, window, queue, ui, changes };
+  return { document, window, queue, ui, changes, webpChanges };
 }
 
 test("三档切换只改变网格布局并保持勾选、顺序和DOM卡片", () => {
@@ -42,6 +45,26 @@ test("三档切换只改变网格布局并保持勾选、顺序和DOM卡片", ()
   document.querySelector('[data-thumbnail-size="large"]').dispatchEvent(new window.Event("click", { bubbles: true }));
   document.querySelector('[data-thumbnail-size="small"]').dispatchEvent(new window.Event("click", { bubbles: true }));
   assert.deepEqual(changes, ["medium", "large", "small"]);
+});
+
+test("WEBP处理选项默认转JPG、可切换且不改变图片原始格式", async () => {
+  const { document, window, queue, ui, webpChanges } = createHarness();
+  assert.equal(ui.getWebpSaveMode(), "jpg");
+  assert.equal(document.querySelector('[data-webp-save-mode="jpg"]').classList.contains("active"), true);
+  document.querySelector('[data-webp-save-mode="original"]').dispatchEvent(new window.Event("click", { bubbles: true }));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ui.getWebpSaveMode(), "original");
+  assert.deepEqual(webpChanges, ["original"]);
+  assert.equal(queue.getById("b").format, "WEBP");
+});
+
+test("下载结果轻量提示动态WebP已保留原格式", () => {
+  const { document, ui } = createHarness();
+  ui.showComplete({
+    successCount: 2, failureCount: 0, directory: "D:\\图片", numberRange: { start: 1, end: 2 },
+    failures: [], preserveGaps: null, dynamicWebpPreservedCount: 1
+  });
+  assert.match(document.querySelector("#completeSummary").textContent, /动态WebP已保留原格式：1 张/);
 });
 
 test("预览显示当前队列图片、前后导航并同步取消选择", () => {
@@ -109,6 +132,7 @@ test("300张卡片切换三档并完成多次排序无明显异常", () => {
   ui.bind({ onStart() {}, onDownload() {}, onChooseDirectory() {}, onOpenDirectory() {}, onRetryFailures() {}, onThumbnailSizeChange() {} });
   const startedAt = performance.now();
   ui.render();
+  assert.equal(document.querySelector('[data-webp-save-mode="jpg"]').disabled, true);
   for (const size of ["medium", "large", "small"]) ui.setThumbnailSize(size);
   for (let index = 0; index < 5; index += 1) queue.moveById(`item-${299 - index}`, `item-${index}`, "before");
   ui.render();

@@ -5,12 +5,13 @@ const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
 const { PageFetcher } = require("./page-fetcher.cjs");
-const { createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize } = require("./settings.cjs");
+const { createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, normalizeWebpSaveMode } = require("./settings.cjs");
 
 let mainWindow = null;
 let currentDirectory = null;
 let thumbnailSize = "small";
 let scrollSettings = normalizeScrollSettings();
+let webpSaveMode = "jpg";
 let settingsStore = null;
 let browserController = null;
 
@@ -22,7 +23,8 @@ async function persistSettings() {
   await settingsStore.write({
     lastDownloadDirectory: currentDirectory,
     thumbnailSize,
-    scrollSettings
+    scrollSettings,
+    webpSaveMode
   });
 }
 
@@ -158,6 +160,12 @@ function registerIpcHandlers() {
     await persistSettings();
     return scrollSettings;
   });
+  ipcMain.handle("preferences:get-webp-save-mode", () => webpSaveMode);
+  ipcMain.handle("preferences:set-webp-save-mode", async (_event, value) => {
+    webpSaveMode = normalizeWebpSaveMode(value);
+    await persistSettings();
+    return webpSaveMode;
+  });
 
   const browserAction = (action) => async (event, payload) => {
     try {
@@ -217,7 +225,8 @@ function registerIpcHandlers() {
       return await downloadManager.start({
         directory: currentDirectory,
         startNumber: Number(payload?.startNumber),
-        items: sanitizeItems(payload?.items)
+        items: sanitizeItems(payload?.items),
+        webpSaveMode
       });
     } catch (error) {
       return errorResult(error);
@@ -290,6 +299,7 @@ app.whenReady().then(async () => {
   currentDirectory = settings.lastDownloadDirectory;
   thumbnailSize = settings.thumbnailSize;
   scrollSettings = settings.scrollSettings;
+  webpSaveMode = settings.webpSaveMode;
   registerIpcHandlers();
   createMainWindow();
   app.on("activate", () => {

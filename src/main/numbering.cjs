@@ -92,13 +92,15 @@ async function inspectDirectory(directory, fsPromises = require("node:fs/promise
   return { directory, ...inspectDirectoryEntries(entries) };
 }
 
-function createDownloadPlan(items, startNumber) {
+function createDownloadPlan(items, startNumber, options = {}) {
   formatNumber(startNumber);
+  const webpSaveMode = options.webpSaveMode === "jpg" ? "jpg" : "original";
   return [...items]
     .sort((left, right) => left.order - right.order)
     .map((item, queueIndex) => {
       const assignedNumber = startNumber + queueIndex;
-      const expectedExtension = fallbackExtension(item);
+      const sourceExtension = fallbackExtension(item);
+      const expectedExtension = sourceExtension === "webp" && webpSaveMode === "jpg" ? "jpg" : sourceExtension;
       return {
         id: item.id,
         url: item.url,
@@ -107,6 +109,7 @@ function createDownloadPlan(items, startNumber) {
         queueIndex,
         assignedNumber,
         originalNumber: assignedNumber,
+        sourceExtension,
         expectedExtension,
         filename: expectedExtension ? `${formatNumber(assignedNumber)}.${expectedExtension}` : null
       };
