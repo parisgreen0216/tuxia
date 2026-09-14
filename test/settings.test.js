@@ -3,18 +3,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createSettingsStore } from "../src/main/settings.cjs";
+import { createSettingsStore, normalizeScrollSettings } from "../src/main/settings.cjs";
 
 test("保存目录配置可读取并可重复更新", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-settings-test-"));
   context.after(() => fs.rm(directory, { recursive: true, force: true }));
   const store = createSettingsStore(directory);
 
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: null, thumbnailSize: "small" });
-  await store.write({ lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large" });
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large" });
+  const defaults = { maxSteps: 500, stepDelayMs: 600, stableRounds: 8 };
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: defaults });
+  await store.write({ lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 } });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 } });
   await store.write({ lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium" });
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium" });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium", scrollSettings: defaults });
 });
 
 test("缩略图模式无效或缺失时回到小图", async (context) => {
@@ -26,4 +27,15 @@ test("缩略图模式无效或缺失时回到小图", async (context) => {
   assert.equal((await store.read()).thumbnailSize, "small");
   await store.write({ lastDownloadDirectory: null });
   assert.equal((await store.read()).thumbnailSize, "small");
+});
+
+test("自动滚动参数按上下限标准化并持久化", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-scroll-settings-test-"));
+  context.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const store = createSettingsStore(directory);
+  assert.deepEqual(normalizeScrollSettings({ maxSteps: 20, stepDelayMs: 20, stableRounds: 1 }), {
+    maxSteps: 50, stepDelayMs: 100, stableRounds: 2
+  });
+  await store.write({ scrollSettings: { maxSteps: 800, stepDelayMs: 750, stableRounds: 11 } });
+  assert.deepEqual((await store.read()).scrollSettings, { maxSteps: 800, stepDelayMs: 750, stableRounds: 11 });
 });

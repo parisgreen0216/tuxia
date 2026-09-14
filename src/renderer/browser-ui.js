@@ -11,15 +11,25 @@ export function createBrowserUI(handlers) {
     forward: document.querySelector("#browserForwardBtn"),
     reload: document.querySelector("#browserReloadBtn"),
     go: document.querySelector("#browserGoBtn"),
+    select: document.querySelector("#browserSelectBtn"),
+    autoScroll: document.querySelector("#browserAutoScrollBtn"),
+    scrollSettingsButton: document.querySelector("#browserScrollSettingsBtn"),
+    scrollSettingsPanel: document.querySelector("#browserScrollSettingsPanel"),
+    maxScrollSteps: document.querySelector("#browserMaxScrollSteps"),
+    scrollDelay: document.querySelector("#browserScrollDelay"),
+    stableRounds: document.querySelector("#browserStableRounds"),
+    saveScrollSettings: document.querySelector("#browserSaveScrollSettingsBtn"),
     finish: document.querySelector("#browserFinishBtn"),
     returnButton: document.querySelector("#browserReturnBtn"),
     loadStatus: document.querySelector("#browserLoadStatus"),
+    assistStatus: document.querySelector("#browserAssistStatus"),
     resolveStatus: document.querySelector("#browserResolveStatus"),
     selectedCount: document.querySelector("#browserSelectedCount"),
     strip: document.querySelector("#browserSelectionStrip")
   };
   let active = false;
   let ending = false;
+  let assistState = { selectionActive: false, autoScroll: { active: false, step: 0, maxSteps: 500, imageCount: 0 } };
 
   function reportBounds() {
     if (!active) return;
@@ -34,6 +44,7 @@ export function createBrowserUI(handlers) {
     elements.root.classList.remove("hidden");
     document.body.classList.add("browser-open");
     setEnding(false);
+    setAssistState(assistState);
     requestAnimationFrame(reportBounds);
   }
 
@@ -41,6 +52,7 @@ export function createBrowserUI(handlers) {
     active = false;
     elements.root.classList.add("hidden");
     document.body.classList.remove("browser-open");
+    elements.scrollSettingsPanel.classList.add("hidden");
   }
 
   function setState(state) {
@@ -63,12 +75,59 @@ export function createBrowserUI(handlers) {
     elements.strip.scrollLeft = elements.strip.scrollWidth;
   }
 
+  function setAssistState(value = {}) {
+    assistState = {
+      selectionActive: Boolean(value.selectionActive),
+      autoScroll: {
+        active: Boolean(value.autoScroll?.active),
+        step: Number(value.autoScroll?.step) || 0,
+        maxSteps: Number(value.autoScroll?.maxSteps) || 500,
+        imageCount: Number(value.autoScroll?.imageCount) || 0,
+        reason: value.autoScroll?.reason || null
+      },
+      message: value.message || null
+    };
+    elements.select.textContent = assistState.selectionActive ? "退出框选" : "框选";
+    elements.select.classList.toggle("primary", assistState.selectionActive);
+    elements.select.classList.toggle("ghost", !assistState.selectionActive);
+    elements.autoScroll.textContent = assistState.autoScroll.active ? "停止滚动" : "自动滚动";
+    elements.autoScroll.classList.toggle("primary", assistState.autoScroll.active);
+    elements.autoScroll.classList.toggle("ghost", !assistState.autoScroll.active);
+    if (assistState.autoScroll.active) {
+      elements.assistStatus.textContent = `自动滚动中 · ${assistState.autoScroll.step} / ${assistState.autoScroll.maxSteps} · 页面图片 ${assistState.autoScroll.imageCount}`;
+    } else {
+      elements.assistStatus.textContent = assistState.message || "";
+    }
+  }
+
+  function setScrollSettings(value = {}) {
+    elements.maxScrollSteps.value = value.maxSteps ?? 500;
+    elements.scrollDelay.value = value.stepDelayMs ?? 600;
+    elements.stableRounds.value = value.stableRounds ?? 8;
+  }
+
+  function readScrollSettings() {
+    return {
+      maxSteps: Number(elements.maxScrollSteps.value),
+      stepDelayMs: Number(elements.scrollDelay.value),
+      stableRounds: Number(elements.stableRounds.value)
+    };
+  }
+
+  function showAssistMessage(message) {
+    assistState.message = message;
+    if (!assistState.autoScroll.active) elements.assistStatus.textContent = message || "";
+  }
+
   function setEnding(value) {
     ending = Boolean(value);
     elements.finish.disabled = ending;
     elements.returnButton.disabled = ending;
     elements.go.disabled = ending;
     elements.address.disabled = ending;
+    elements.select.disabled = ending;
+    elements.autoScroll.disabled = ending;
+    elements.scrollSettingsButton.disabled = ending;
     if (ending) elements.resolveStatus.textContent = "正在完成候选解析…";
   }
 
@@ -79,9 +138,37 @@ export function createBrowserUI(handlers) {
   elements.address.addEventListener("keydown", (event) => { if (event.key === "Enter") handlers.onNavigate(elements.address.value); });
   elements.finish.addEventListener("click", () => { if (!ending) handlers.onFinish(); });
   elements.returnButton.addEventListener("click", () => { if (!ending) handlers.onReturn(); });
+  elements.select.addEventListener("click", () => {
+    if (ending) return;
+    if (assistState.selectionActive) handlers.onCancelSelection?.();
+    else handlers.onStartSelection?.();
+  });
+  elements.autoScroll.addEventListener("click", () => {
+    if (ending) return;
+    if (assistState.autoScroll.active) handlers.onStopAutoScroll?.();
+    else handlers.onStartAutoScroll?.();
+  });
+  elements.scrollSettingsButton.addEventListener("click", () => {
+    elements.scrollSettingsPanel.classList.toggle("hidden");
+    requestAnimationFrame(reportBounds);
+  });
+  elements.saveScrollSettings.addEventListener("click", async () => {
+    try {
+      const saved = await handlers.onSaveScrollSettings?.(readScrollSettings());
+      if (saved) setScrollSettings(saved);
+      elements.scrollSettingsPanel.classList.add("hidden");
+      elements.assistStatus.textContent = "滚动设置已保存";
+      requestAnimationFrame(reportBounds);
+    } catch (error) {
+      elements.assistStatus.textContent = error?.message || "滚动设置保存失败";
+    }
+  });
   window.addEventListener("resize", reportBounds);
   const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(reportBounds) : null;
   resizeObserver?.observe(elements.viewport);
 
-  return { show, hide, setState, renderSelection, setEnding, reportBounds, isActive: () => active };
+  return {
+    show, hide, setState, setAssistState, setScrollSettings, readScrollSettings, showAssistMessage,
+    renderSelection, setEnding, reportBounds, isActive: () => active
+  };
 }

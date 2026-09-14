@@ -2,7 +2,6 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { DOMParser } = require("linkedom");
 const { DownloadManager } = require("../src/main/download-manager.cjs");
 const { ImageProbeService } = require("../src/main/image-probe.cjs");
 const { PageFetcher } = require("../src/main/page-fetcher.cjs");
@@ -17,6 +16,7 @@ const pages = [
 ];
 
 async function run() {
+  const { DOMParser } = await import("linkedom");
   const { collectImagesFromHtml } = await import(pathToFileURL(path.join(__dirname, "../src/renderer/collector.js")).href);
   const { ImageQueue } = await import(pathToFileURL(path.join(__dirname, "../src/renderer/image-queue.js")).href);
   const fetcher = new PageFetcher({ timeoutMs: 30_000 });

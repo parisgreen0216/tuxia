@@ -1,4 +1,5 @@
 const BROWSER_PARTITION = "persist:tuxia-browser";
+const { BrowserAssistController } = require("./browser-assist.cjs");
 
 function normalizeBrowserUrl(value) {
   const text = String(value ?? "").trim();
@@ -45,6 +46,10 @@ class BrowserModeController {
     this.browserSession = null;
     this.acceptingCaptures = false;
     this.bounds = { x: 0, y: 0, width: 0, height: 0 };
+    this.assist = new BrowserAssistController({
+      getWebContents: () => this.view?.webContents ?? null,
+      send: this.send
+    });
   }
 
   configureSession() {
@@ -94,8 +99,15 @@ class BrowserModeController {
       event.preventDefault();
       if (!this.acceptingCaptures) return;
       const context = imageContextFromParams(params);
-      if (context) this.send("browser:image-context", context);
+      if (context) {
+        this.assist.stopAutoScroll("right-click");
+        this.send("browser:image-context", context);
+      }
     });
+    contents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {
+      if (isMainFrame !== false) this.assist.stopAll("navigation").catch(() => {});
+    });
+    contents.once("destroyed", () => this.assist.stopAll("destroyed").catch(() => {}));
     contents.on("did-start-loading", () => this.emitState("loading"));
     contents.on("did-stop-loading", () => this.emitState("loaded"));
     contents.on("did-navigate", (_event, url) => this.emitState("loaded", { url }));
@@ -146,6 +158,7 @@ class BrowserModeController {
   }
 
   reload() {
+    this.assist.stopAll("navigation").catch(() => {});
     this.view?.webContents.reload();
     return this.state("loading");
   }
@@ -156,14 +169,34 @@ class BrowserModeController {
     return this.bounds;
   }
 
-  stopCapturing() {
+  startSelection() {
+    if (!this.acceptingCaptures) throw new Error("浏览器采集当前不可用");
+    return this.assist.startSelection();
+  }
+
+  cancelSelection() {
+    return this.assist.cancelSelection();
+  }
+
+  startAutoScroll(settings) {
+    if (!this.acceptingCaptures) throw new Error("浏览器采集当前不可用");
+    return this.assist.startAutoScroll(settings);
+  }
+
+  stopAutoScroll() {
+    return this.assist.stopAutoScroll();
+  }
+
+  async stopCapturing() {
     this.acceptingCaptures = false;
+    await this.assist.stopAll("finish");
     return this.state("resolving");
   }
 
   close() {
     if (!this.view) return { active: false };
     this.acceptingCaptures = false;
+    this.assist.stopAll("closed").catch(() => {});
     const view = this.view;
     this.view = null;
     if (!this.hostWindow.isDestroyed?.()) this.hostWindow.contentView.removeChildView(view);

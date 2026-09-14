@@ -156,11 +156,21 @@
         <button class="browser-nav" id="browserReloadBtn" aria-label="刷新">↻</button>
         <input id="browserAddress" type="url" placeholder="输入网页地址" autocomplete="off" spellcheck="false" />
         <button class="btn primary compact" id="browserGoBtn">打开</button>
+        <button class="btn ghost compact" id="browserSelectBtn">框选</button>
+        <button class="btn ghost compact" id="browserAutoScrollBtn">自动滚动</button>
+        <button class="browser-nav" id="browserScrollSettingsBtn" aria-label="高级滚动设置" title="高级滚动设置">⚙</button>
         <button class="btn primary compact" id="browserFinishBtn">结束采集</button>
       </div>
       <div class="browser-statusbar">
         <span id="browserLoadStatus">等待打开网页</span>
+        <span id="browserAssistStatus"></span>
         <span id="browserResolveStatus"></span>
+      </div>
+      <div class="browser-scroll-settings-panel hidden" id="browserScrollSettingsPanel">
+        <label>最大滚动次数<input id="browserMaxScrollSteps" type="number" min="50" max="5000" step="10" value="500"></label>
+        <label>每步等待（毫秒）<input id="browserScrollDelay" type="number" min="100" max="5000" step="100" value="600"></label>
+        <label>连续稳定次数<input id="browserStableRounds" type="number" min="2" max="50" step="1" value="8"></label>
+        <button class="btn primary compact" id="browserSaveScrollSettingsBtn">保存</button>
       </div>
       <div class="browser-viewport" id="browserViewport" aria-label="网页内容区域"></div>
       <div class="browser-selection">

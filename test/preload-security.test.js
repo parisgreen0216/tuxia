@@ -22,12 +22,12 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   });
 
   assert.deepEqual(Object.keys(exposed).sort(), [
-    "browserBack", "browserForward", "browserReload", "chooseDownloadDirectory", "closeBrowserMode",
-    "electronVersion", "fetchPageHtml", "getDownloadDirectory", "getThumbnailSize", "isDesktop", "navigateBrowser",
-    "onBrowserImageContext", "onBrowserState", "onDownloadProgress", "onImageProbeProgress",
+    "browserBack", "browserForward", "browserReload", "cancelBrowserSelection", "chooseDownloadDirectory", "closeBrowserMode",
+    "electronVersion", "fetchPageHtml", "getDownloadDirectory", "getScrollSettings", "getThumbnailSize", "isDesktop", "navigateBrowser",
+    "onBrowserAssistState", "onBrowserImageContext", "onBrowserSelectionResult", "onBrowserState", "onDownloadProgress", "onImageProbeProgress",
     "openBrowserMode", "openDownloadDirectory", "platform", "probeImageCandidates",
-    "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setThumbnailSize",
-    "startDownload", "stopBrowserCapture"
+    "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setScrollSettings", "setThumbnailSize",
+    "startBrowserAutoScroll", "startBrowserSelection", "startDownload", "stopBrowserAutoScroll", "stopBrowserCapture"
   ]);
   assert.equal(/require\(["']node:fs/.test(source), false);
   assert.equal("readFile" in exposed, false);

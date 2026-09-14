@@ -9,6 +9,8 @@ const { DownloadManager } = require("../src/main/download-manager.cjs");
 const { ImageProbeService } = require("../src/main/image-probe.cjs");
 const { PageFetcher } = require("../src/main/page-fetcher.cjs");
 const { DOMParser } = require("linkedom");
+const reportArgument = process.argv.find((value) => value.startsWith("--report-path="));
+const reportPath = reportArgument ? reportArgument.slice("--report-path=".length) : null;
 
 function pngHeader(width, height) {
   const header = Buffer.alloc(24);
@@ -21,6 +23,13 @@ function pngHeader(width, height) {
 }
 
 async function run() {
+  const waitFor = async (predicate, message, attempts = 200) => {
+    for (let index = 0; index < attempts; index += 1) {
+      if (await predicate()) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    throw new Error(message);
+  };
   const server = http.createServer((request, response) => {
     if (request.url === "/redirect") {
       response.writeHead(302, { Location: "/gallery" });
@@ -28,9 +37,19 @@ async function run() {
       return;
     }
     if (request.url === "/gallery") {
-      const images = Array.from({ length: 20 }, (_, index) => `<a href="/original/${index}"><img src="/thumb/${index}.png" alt="图${index}"></a>`).join("");
+      const images = Array.from({ length: 40 }, (_, index) => `<a href="/original/${index}"><img src="/thumb/${index}.png" alt="图${index}"></a>`).join("");
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(`<!doctype html><title>图匣5A测试页</title><body>${images}<button id="reveal">显示点击后大图</button><script>reveal.onclick=()=>{const image=new Image();image.id='revealed';image.src='/original/99';image.style='width:300px;height:200px';document.body.append(image)}</script></body>`);
+      response.end(`<!doctype html><title>图匣5B测试页</title><style>
+        body{margin:0}.grid{display:grid;grid-template-columns:repeat(4,180px);gap:12px;padding:10px;width:756px}
+        .grid img{display:block;width:180px;height:120px;object-fit:cover}.hidden-test{display:none}
+      </style><body><div class="grid" id="grid">${images}</div><img class="hidden-test" src="/thumb/98.png" alt="隐藏图">
+      <button id="reveal">显示点击后大图</button><div id="lazySentinel" style="height:2px"></div><script>
+        reveal.onclick=()=>{const image=new Image();image.id='revealed';image.src='/original/99';image.style='width:300px;height:200px';document.body.append(image)};
+        let lazyAdded=false;const addLazy=()=>{if(lazyAdded)return;lazyAdded=true;const target=document.getElementById('grid');
+          for(let index=40;index<45;index+=1){const a=document.createElement('a');a.href='/original/'+index;const img=new Image();img.src='/thumb/'+index+'.png';img.alt='图'+index;a.append(img);target.append(a)}};
+        addEventListener('scroll',()=>{if(scrollY>=100)addLazy()});
+        new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))addLazy()}).observe(document.getElementById('lazySentinel'));
+      </script></body>`);
       return;
     }
     const match = request.url.match(/^\/(thumb|original)\/(\d+)(?:\.png)?$/);
@@ -46,22 +65,28 @@ async function run() {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
+  const hostWindow = new BrowserWindow({ show: true, width: 1000, height: 700 });
   const outputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-5a-download-"));
   const normalOutputDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-normal-download-"));
   const sentContexts = [];
-  const hostWindow = new BrowserWindow({ show: false, width: 1000, height: 700 });
+  const sentSelections = [];
+  const assistStates = [];
   const controller = new BrowserModeController({
     WebContentsView,
     session,
     hostWindow,
-    send: (channel, payload) => { if (channel === "browser:image-context") sentContexts.push(payload); }
+    send: (channel, payload) => {
+      if (channel === "browser:image-context") sentContexts.push(payload);
+      if (channel === "browser:selection-result") sentSelections.push(payload);
+      if (channel === "browser:assist-state") assistStates.push(payload);
+    }
   });
 
   try {
     const page = await new PageFetcher({ userAgent: "Mozilla/5.0 Chrome/ElectronSmoke" }).fetchHtml(`${baseUrl}/redirect`);
     const { collectImagesFromHtml } = await import(pathToFileURL(path.join(__dirname, "../src/renderer/collector.js")).href);
     const normalCollected = collectImagesFromHtml(page.html, page.finalUrl, { parser: new DOMParser() });
-    if (page.finalUrl !== `${baseUrl}/gallery` || normalCollected.images.length !== 20
+    if (page.finalUrl !== `${baseUrl}/gallery` || normalCollected.images.length !== 41
       || normalCollected.images.some((item) => item.sourcePage !== page.finalUrl)) {
       throw new Error("主进程HTML直取、重定向或来源页传递错误");
     }
@@ -76,7 +101,7 @@ async function run() {
       startNumber: 1,
       items: normalCollected.images.slice(0, 3)
     });
-    if (normalProbeResult.results.filter((item) => item.ok).length !== 20 || normalDownload.successCount !== 3) {
+    if (normalProbeResult.results.filter((item) => item.ok).length !== 41 || normalDownload.successCount !== 3) {
       throw new Error("普通模式尺寸探测或下载链路错误");
     }
 
@@ -86,12 +111,91 @@ async function run() {
       nodeRequire: typeof require,
       nodeProcess: typeof process,
       tuxiaApi: typeof window.tuxiaDesktop,
-      imageCount: document.images.length
+      imageCount: document.images.length,
+      lazyType: typeof addLazy
     })`);
     if (security.nodeRequire !== "undefined" || security.nodeProcess !== "undefined" || security.tuxiaApi !== "undefined") {
       throw new Error(`第三方页面隔离失败：${JSON.stringify(security)}`);
     }
-    if (security.imageCount !== 20) throw new Error(`测试页图片数量错误：${security.imageCount}`);
+    if (security.imageCount !== 41 || security.lazyType !== "function") throw new Error(`测试页初始化错误：${JSON.stringify(security)}`);
+
+    const isolatedSecurity = await controller.view.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: `({
+      nodeRequire: typeof require, nodeProcess: typeof process, tuxiaApi: typeof globalThis.tuxiaDesktop
+    })` }]);
+    if (isolatedSecurity.nodeRequire !== "undefined" || isolatedSecurity.nodeProcess !== "undefined" || isolatedSecurity.tuxiaApi !== "undefined") {
+      throw new Error(`框选隔离世界安全边界失败：${JSON.stringify(isolatedSecurity)}`);
+    }
+
+    await controller.startSelection();
+    await waitFor(
+      () => controller.view.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="图匣框选区域"]'))`),
+      "框选覆盖层未出现"
+    );
+    await controller.view.webContents.executeJavaScript(`(() => {
+      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
+      const images=[...document.querySelectorAll('#grid img')].slice(0,12);
+      const first=images[0].getBoundingClientRect();const last=images[11].getBoundingClientRect();
+      const fire=(type,x,y)=>overlay.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));
+      fire('mousedown',first.left+2,first.top+2);fire('mousemove',last.right-2,last.bottom-2);fire('mouseup',last.right-2,last.bottom-2);
+    })()`);
+    await waitFor(() => sentSelections.length === 1, "框选结果未返回");
+    if (sentSelections[0].items.length !== 12
+      || sentSelections[0].items.map((item) => item.altText).join() !== Array.from({ length: 12 }, (_, index) => `图${index}`).join()) {
+      throw new Error("多行框选数量或视觉顺序错误");
+    }
+    if (sentSelections[0].items.some((item) => item.altText === "隐藏图")) throw new Error("隐藏图片被错误框选");
+
+    await controller.startSelection();
+    await waitFor(
+      () => controller.view.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="图匣框选区域"]'))`),
+      "Esc测试覆盖层未出现"
+    );
+    await controller.view.webContents.executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))`);
+    await waitFor(() => !controller.assist.selectionActive, "Esc未退出框选");
+    if (sentSelections.length !== 1) throw new Error("Esc取消仍然产生了框选结果");
+
+    const selectionCountBeforeEmpty = sentSelections.length;
+    await controller.startSelection();
+    await waitFor(
+      () => controller.view.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="图匣框选区域"]'))`),
+      "空框选覆盖层未出现"
+    );
+    await controller.view.webContents.executeJavaScript(`(() => {
+      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
+      const fire=(type,x,y)=>overlay.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));
+      fire('mousedown',850,50);fire('mousemove',950,100);fire('mouseup',950,100);
+    })()`);
+    await waitFor(() => sentSelections.length === selectionCountBeforeEmpty + 1, "空框选没有返回结果");
+    if (sentSelections.at(-1).items.length !== 0) throw new Error("空区域框选错误加入图片");
+
+    const selectionCountBeforeZoom = sentSelections.length;
+    controller.view.webContents.setZoomFactor(1.25);
+    await controller.startSelection();
+    await waitFor(
+      () => controller.view.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="图匣框选区域"]'))`),
+      "125%缩放框选覆盖层未出现"
+    );
+    await controller.view.webContents.executeJavaScript(`(() => {
+      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
+      const images=[...document.querySelectorAll('#grid img')].slice(0,4);
+      const first=images[0].getBoundingClientRect();const last=images[3].getBoundingClientRect();
+      const fire=(type,x,y)=>overlay.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));
+      fire('mousedown',first.left+2,first.top+2);fire('mousemove',last.right-2,last.bottom-2);fire('mouseup',last.right-2,last.bottom-2);
+    })()`);
+    await waitFor(() => sentSelections.length === selectionCountBeforeZoom + 1, "125%缩放框选结果未返回");
+    if (sentSelections.at(-1).items.map((item) => item.altText).join() !== "图0,图1,图2,图3") {
+      throw new Error("125%页面缩放下框选坐标或视觉顺序错误");
+    }
+    controller.view.webContents.setZoomFactor(1);
+
+    const capturesBeforeScroll = sentContexts.length + sentSelections.length;
+    hostWindow.focus();
+    await controller.startAutoScroll({ maxSteps: 50, stepDelayMs: 100, stableRounds: 2 });
+    await waitFor(() => !controller.assist.autoActive, "自动滚动未按稳定规则停止", 600);
+    const afterScroll = await controller.view.webContents.executeJavaScript(`({scrollY,imageCount:document.images.length,lazyAdded:typeof lazyAdded==='boolean'?lazyAdded:null})`);
+    if (afterScroll.scrollY <= 0 || afterScroll.imageCount !== 46) throw new Error(`懒加载滚动结果错误：${JSON.stringify(afterScroll)}`);
+    if (sentContexts.length + sentSelections.length !== capturesBeforeScroll) throw new Error("自动滚动错误地自动选择了图片");
+    if (!assistStates.some((state) => state.autoScroll?.reason === "stable")) throw new Error("自动滚动没有稳定结束状态");
 
     await controller.browserSession.cookies.set({ url: baseUrl, name: "tuxia_session_test", value: "kept" });
     controller.close();
@@ -113,7 +217,7 @@ async function run() {
     }
     sentContexts.length = 0;
 
-    for (let index = 0; index < 20; index += 1) {
+    for (let index = 0; index < 40; index += 1) {
       controller.view.webContents.emit("context-menu", { preventDefault() {} }, {
         mediaType: "image",
         srcURL: `${baseUrl}/thumb/${index}.png`,
@@ -128,17 +232,29 @@ async function run() {
       mediaType: "image", srcURL: `${baseUrl}/thumb/2.png`, linkURL: `${baseUrl}/original/2`,
       pageURL: `${baseUrl}/gallery`, frameURL: `${baseUrl}/gallery`, hasImageContents: true, altText: "图2"
     });
-    if (sentContexts.length !== 21) throw new Error(`右键上下文数量错误：${sentContexts.length}`);
+    if (sentContexts.length !== 41) throw new Error(`右键上下文数量错误：${sentContexts.length}`);
 
     const { BrowserCaptureQueue, BrowserCaptureResolver } = await import(pathToFileURL(path.join(__dirname, "../src/renderer/browser-capture.js")).href);
     const { ImageQueue } = await import(pathToFileURL(path.join(__dirname, "../src/renderer/image-queue.js")).href);
+    const mixed = new BrowserCaptureQueue();
+    mixed.toggle({ srcURL: `${baseUrl}/thumb/0.png`, linkURL: `${baseUrl}/original/0`, pageURL: `${baseUrl}/gallery` });
+    mixed.toggle({ srcURL: `${baseUrl}/thumb/1.png`, linkURL: `${baseUrl}/original/1`, pageURL: `${baseUrl}/gallery` });
+    const mixedSelection = mixed.addMany(sentSelections[0].items);
+    mixed.toggle({ srcURL: `${baseUrl}/thumb/12.png`, linkURL: `${baseUrl}/original/12`, pageURL: `${baseUrl}/gallery` });
+    if (mixed.getAll().length !== 13 || mixedSelection.duplicates.length !== 2
+      || !mixed.getAll().every((item, index) => item.captureKey.endsWith(`/thumb/${index}.png`))) {
+      throw new Error("右键+框选混合顺序或重复处理错误");
+    }
+    mixed.toggle({ srcURL: `${baseUrl}/thumb/0.png`, pageURL: `${baseUrl}/gallery` });
+    if (mixed.getAll().length !== 12) throw new Error("框选图片无法通过再次右键取消");
+
     const captures = new BrowserCaptureQueue();
     sentContexts.forEach((context) => captures.toggle(context));
     const probeService = new ImageProbeService({ concurrency: 6 });
     const resolver = new BrowserCaptureResolver(captures, (urls, requestId) => probeService.probeBatch(urls, requestId));
     await resolver.schedule();
     const captured = captures.getAll();
-    if (captured.length !== 19 || captured.some((item) => item.width !== 6000 || !item.url.includes("/original/"))) {
+    if (captured.length !== 39 || captured.some((item) => item.width !== 6000 || !item.url.includes("/original/"))) {
       throw new Error("右键取消或大图候选解析结果错误");
     }
 
@@ -150,7 +266,7 @@ async function run() {
     const manager = new DownloadManager({ concurrency: 4, maxAttempts: 3 });
     const result = await manager.start({ directory: outputDirectory, startNumber: 1, items: queue.getSelected() });
     const files = (await fs.readdir(outputDirectory)).sort();
-    if (result.successCount !== 17 || files.length !== 17 || result.entries.map((item) => item.id).join() !== expectedIds.join()) {
+    if (result.successCount !== 37 || files.length !== 37 || result.entries.map((item) => item.id).join() !== expectedIds.join()) {
       throw new Error("浏览器采集后的筛选、排序或编号下载不一致");
     }
 
@@ -172,8 +288,13 @@ async function run() {
       viewDestroyed: finalContents.isDestroyed(),
       normalPageImages: normalCollected.images.length,
       normalProbed: normalProbeResult.results.filter((item) => item.ok).length,
-      normalDownloaded: normalDownload.successCount
+      normalDownloaded: normalDownload.successCount,
+      boxSelected: sentSelections[0].items.length,
+      mixedSelected: 13,
+      lazyImagesAfterScroll: afterScroll.imageCount,
+      autoScrollFinalY: afterScroll.scrollY
     };
+    if (reportPath) await fs.writeFile(reportPath, JSON.stringify(summary), "utf8");
     process.stdout.write(`${JSON.stringify(summary)}\n`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   } finally {
@@ -185,7 +306,9 @@ async function run() {
   }
 }
 
-app.whenReady().then(run).then(() => app.quit()).catch((error) => {
-  console.error(error.stack || error.message);
+app.whenReady().then(run).then(() => app.quit()).catch(async (error) => {
+  if (reportPath) await fs.writeFile(`${reportPath}.error`, error.stack || error.message, "utf8").catch(() => {});
+  process.stderr.write(`${error.stack || error.message}\n`);
+  await new Promise((resolve) => setTimeout(resolve, 200));
   app.exit(1);
 });

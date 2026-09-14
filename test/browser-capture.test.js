@@ -124,3 +124,97 @@ test("浏览器采集进入主队列后可预览、拖动并按最终顺序下�
   ]);
   assert.deepEqual(plan.map((item) => item.assignedNumber), [1, 2, 3]);
 });
+
+test("框选批量加入沿用5A临时队列，重复图片不取消也不重复", () => {
+  const captures = new BrowserCaptureQueue();
+  captures.toggle(context("a"));
+  const changes = captures.addMany([context("a"), context("b"), context("c")]);
+  assert.equal(changes.added.length, 2);
+  assert.equal(changes.duplicates.length, 1);
+  assert.deepEqual(captures.getAll().map((item) => item.captureKey), [
+    "https://example.test/a-thumb.jpg",
+    "https://example.test/b-thumb.jpg",
+    "https://example.test/c-thumb.jpg"
+  ]);
+  assert.equal(captures.toggle(context("a")).action, "removed");
+  assert.deepEqual(captures.getAll().map((item) => item.captureKey), [
+    "https://example.test/b-thumb.jpg", "https://example.test/c-thumb.jpg"
+  ]);
+});
+
+test("先框选A/B再右键C仍严格保持A/B/C采集顺序", () => {
+  const captures = new BrowserCaptureQueue();
+  captures.addMany([context("a"), context("b")]);
+  captures.toggle(context("c"));
+  assert.deepEqual(captures.getAll().map((item) => item.captureKey), [
+    "https://example.test/a-thumb.jpg",
+    "https://example.test/b-thumb.jpg",
+    "https://example.test/c-thumb.jpg"
+  ]);
+});
+
+test("框选证据中的srcset、懒加载和父链接进入同一候选集合", () => {
+  const captures = new BrowserCaptureQueue();
+  const item = captures.add({
+    srcURL: "https://example.test/thumb-300.jpg",
+    currentSrc: "https://example.test/thumb-600.jpg",
+    src: "/thumb-300.jpg",
+    srcset: "/photo-1200.jpg 1200w, /photo-2400.jpg 2400w",
+    dataSrc: "/lazy.jpg",
+    dataSrcset: "/lazy-3200.webp 3200w",
+    dataOriginal: "/original.jpg",
+    dataLazySrc: "/lazy-two.jpg",
+    linkURL: "https://example.test/image?id=99",
+    pageURL: "https://example.test/gallery/page"
+  }).item;
+  assert.deepEqual(new Set(item.candidates.map((candidate) => candidate.sourceType)), new Set([
+    "src", "srcset", "data-src", "data-srcset", "data-original", "data-lazy-src", "anchor-image"
+  ]));
+  assert.equal(item.candidates.some((candidate) => candidate.url === "https://example.test/image?id=99"), true);
+});
+
+test("框选无扩展名父链接仅在尺寸验证成功后成为最佳候选，非图片链接被忽略", async () => {
+  const captures = new BrowserCaptureQueue();
+  const srcURL = "https://example.test/thumb.jpg";
+  const linkURL = "https://example.test/image?id=100";
+  captures.add({ srcURL, linkURL, pageURL: "https://example.test/gallery" });
+  const resolver = new BrowserCaptureResolver(captures, async (_urls, requestId) => ({
+    ok: true,
+    requestId,
+    results: [
+      { ok: false, url: srcURL, error: "broken" },
+      { ok: true, url: linkURL, width: 5000, height: 3000, format: "webp" }
+    ]
+  }));
+  await resolver.flush();
+  assert.equal(captures.getAll()[0].url, linkURL);
+
+  const ignored = new BrowserCaptureQueue();
+  ignored.add({ srcURL, linkURL: "https://example.test/article", pageURL: "https://example.test/gallery" });
+  const ignoredResolver = new BrowserCaptureResolver(ignored, async (_urls, requestId) => ({
+    ok: true,
+    requestId,
+    results: [
+      { ok: true, url: srcURL, width: 800, height: 600, format: "jpg" },
+      { ok: false, url: "https://example.test/article", error: "not image" }
+    ]
+  }));
+  await ignoredResolver.flush();
+  assert.equal(ignored.getAll()[0].url, srcURL);
+});
+
+test("框选候选异步乱序完成不会改变视觉入队顺序", async () => {
+  const captures = new BrowserCaptureQueue();
+  captures.addMany([context("a"), context("b"), context("c")]);
+  const resolver = new BrowserCaptureResolver(captures, async (urls, requestId) => ({
+    ok: true,
+    requestId,
+    results: [...urls].reverse().map((url, index) => ({ ok: true, url, width: 2000 + index, height: 1200, format: "jpg" }))
+  }));
+  await resolver.flush();
+  assert.deepEqual(captures.getAll().map((item) => item.captureKey), [
+    "https://example.test/a-thumb.jpg",
+    "https://example.test/b-thumb.jpg",
+    "https://example.test/c-thumb.jpg"
+  ]);
+});

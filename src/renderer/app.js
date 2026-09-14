@@ -3,12 +3,20 @@ import {
   browserBack,
   browserForward,
   browserReload,
+  cancelBrowserSelection,
   closeBrowserMode,
+  getScrollSettings,
   navigateBrowser,
+  onBrowserAssistState,
   onBrowserImageContext,
+  onBrowserSelectionResult,
   onBrowserState,
   openBrowserMode,
+  setScrollSettings,
   setBrowserBounds,
+  startBrowserAutoScroll,
+  startBrowserSelection,
+  stopBrowserAutoScroll,
   stopBrowserCapture
 } from "./browser-api.js";
 import { BrowserCaptureQueue, BrowserCaptureResolver } from "./browser-capture.js";
@@ -50,6 +58,17 @@ const browserUI = createBrowserUI({
   onBack: () => browserBack(),
   onForward: () => browserForward(),
   onReload: () => browserReload(),
+  onStartSelection: async () => {
+    const result = await startBrowserSelection();
+    if (!result.ok) browserUI.showAssistMessage(result.error?.message || "无法开始框选");
+  },
+  onCancelSelection: () => cancelBrowserSelection(),
+  onStartAutoScroll: async () => {
+    const result = await startBrowserAutoScroll();
+    if (!result.ok) browserUI.showAssistMessage(result.error?.message || "无法开始自动滚动");
+  },
+  onStopAutoScroll: () => stopBrowserAutoScroll(),
+  onSaveScrollSettings: (value) => setScrollSettings(value),
   onFinish: finishBrowserCollection,
   onReturn: returnFromBrowser
 });
@@ -263,6 +282,17 @@ onBrowserImageContext((context) => {
   if (change.action === "added") browserResolver.schedule();
 });
 
+onBrowserSelectionResult((result) => {
+  const changes = browserCaptures.addMany(result?.items);
+  browserUI.renderSelection(browserCaptures.getAll());
+  browserUI.showAssistMessage(changes.added.length
+    ? `本次加入 ${changes.added.length} 张${changes.duplicates.length ? `，忽略重复 ${changes.duplicates.length} 张` : ""}`
+    : "该区域没有新的可采集图片");
+  if (changes.added.length) browserResolver.schedule();
+});
+
+onBrowserAssistState((state) => browserUI.setAssistState(state));
+
 onDownloadProgress((progress) => {
   if (progress.itemId) queue.setStatus(progress.itemId, progress.state, progress.error ?? null);
   ui.showProgress(progress);
@@ -282,3 +312,7 @@ getDownloadDirectory()
 window.tuxiaDesktop.getThumbnailSize()
   .then((size) => ui.setThumbnailSize(size))
   .catch(() => ui.setThumbnailSize("small"));
+
+getScrollSettings()
+  .then((settings) => browserUI.setScrollSettings(settings))
+  .catch(() => browserUI.setScrollSettings({ maxSteps: 500, stepDelayMs: 600, stableRounds: 8 }));

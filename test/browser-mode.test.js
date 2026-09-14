@@ -26,6 +26,21 @@ class MockWebContents extends EventEmitter {
   getURL() { return this.url; }
   reload() { this.reloaded = true; }
   setWindowOpenHandler(handler) { this.windowOpenHandler = handler; }
+  async executeJavaScriptInIsolatedWorld(worldId, scripts) {
+    this.executions ??= [];
+    this.executions.push({ worldId, scripts });
+    const code = scripts[0].code;
+    if (code.includes("isolatedSelectionTask")) {
+      return new Promise((resolve) => { this.selectionResolve = resolve; });
+    }
+    if (code.includes("?.cancel?.")) {
+      this.selectionResolve?.({ status: "canceled", reason: "navigation", items: [] });
+      this.selectionResolve = null;
+      return true;
+    }
+    if (code.includes("scrollBy")) return {};
+    return { scrollY: 0, scrollHeight: 800, viewportHeight: 800, imageCount: 0, atBottom: true };
+  }
   isDestroyed() { return this.closed; }
   close() { this.closed = true; }
 }
@@ -162,4 +177,46 @@ test("URL和图片上下文只接受HTTP或HTTPS", () => {
   assert.throws(() => normalizeBrowserUrl("file:///C:/secret.txt"));
   assert.equal(imageContextFromParams({ mediaType: "none", srcURL: "https://example.test/a.jpg" }), null);
   assert.equal(imageContextFromParams({ mediaType: "image", srcURL: "file:///C:/secret.jpg" }), null);
+});
+
+test("框选辅助脚本运行在1001隔离世界，页面导航后立即清理", async () => {
+  const { controller, sent } = harness();
+  await controller.open();
+  await controller.startSelection();
+  assert.equal(controller.assist.selectionActive, true);
+  assert.equal(controller.view.webContents.executions[0].worldId, 1001);
+  assert.equal(controller.view.options.webPreferences.preload, undefined);
+
+  controller.view.webContents.emit("did-start-navigation", {}, "https://example.test/new", false, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.assist.selectionActive, false);
+  assert.equal(sent.some((item) => item.channel === "browser:assist-state"), true);
+});
+
+test("右键采集前自动停止滚动，滚动不会自动产生采集结果", async () => {
+  const { controller, sent } = harness();
+  await controller.open();
+  await controller.startAutoScroll({ maxSteps: 50, stepDelayMs: 100, stableRounds: 2 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.assist.autoActive, true);
+  controller.view.webContents.emit("context-menu", { preventDefault() {} }, {
+    mediaType: "image", srcURL: "https://example.test/a.jpg", pageURL: "https://example.test/gallery"
+  });
+  assert.equal(controller.assist.autoActive, false);
+  assert.equal(sent.filter((item) => item.channel === "browser:image-context").length, 1);
+  assert.equal(sent.filter((item) => item.channel === "browser:selection-result").length, 0);
+});
+
+test("WebContents意外销毁时立即清理自动滚动计时器", async () => {
+  const { controller } = harness();
+  await controller.open();
+  await controller.startAutoScroll({ maxSteps: 50, stepDelayMs: 100, stableRounds: 2 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.assist.autoActive, true);
+  controller.view.webContents.closed = true;
+  controller.view.webContents.emit("destroyed");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.assist.autoActive, false);
+  assert.equal(controller.assist.autoTimer, null);
+  assert.equal(controller.assist.autoWaitResolve, null);
 });

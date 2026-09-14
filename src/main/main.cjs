@@ -5,11 +5,12 @@ const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
 const { PageFetcher } = require("./page-fetcher.cjs");
-const { createSettingsStore, normalizeThumbnailSize } = require("./settings.cjs");
+const { createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize } = require("./settings.cjs");
 
 let mainWindow = null;
 let currentDirectory = null;
 let thumbnailSize = "small";
+let scrollSettings = normalizeScrollSettings();
 let settingsStore = null;
 let browserController = null;
 
@@ -20,7 +21,8 @@ const pageFetcher = new PageFetcher({
 async function persistSettings() {
   await settingsStore.write({
     lastDownloadDirectory: currentDirectory,
-    thumbnailSize
+    thumbnailSize,
+    scrollSettings
   });
 }
 
@@ -150,6 +152,12 @@ function registerIpcHandlers() {
     await persistSettings();
     return thumbnailSize;
   });
+  ipcMain.handle("preferences:get-scroll-settings", () => scrollSettings);
+  ipcMain.handle("preferences:set-scroll-settings", async (_event, value) => {
+    scrollSettings = normalizeScrollSettings(value);
+    await persistSettings();
+    return scrollSettings;
+  });
 
   const browserAction = (action) => async (event, payload) => {
     try {
@@ -168,6 +176,10 @@ function registerIpcHandlers() {
   ipcMain.handle("browser:reload", browserAction(() => browserController.reload()));
   ipcMain.handle("browser:set-bounds", browserAction((payload) => browserController.setBounds(payload)));
   ipcMain.handle("browser:stop-capture", browserAction(() => browserController.stopCapturing()));
+  ipcMain.handle("browser:start-selection", browserAction(() => browserController.startSelection()));
+  ipcMain.handle("browser:cancel-selection", browserAction(() => browserController.cancelSelection()));
+  ipcMain.handle("browser:start-auto-scroll", browserAction(() => browserController.startAutoScroll(scrollSettings)));
+  ipcMain.handle("browser:stop-auto-scroll", browserAction(() => browserController.stopAutoScroll()));
   ipcMain.handle("browser:close", browserAction(() => browserController.close()));
 
   ipcMain.handle("images:probe", async (_event, payload) => {
@@ -277,6 +289,7 @@ app.whenReady().then(async () => {
   const settings = await settingsStore.read();
   currentDirectory = settings.lastDownloadDirectory;
   thumbnailSize = settings.thumbnailSize;
+  scrollSettings = settings.scrollSettings;
   registerIpcHandlers();
   createMainWindow();
   app.on("activate", () => {

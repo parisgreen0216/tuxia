@@ -1,4 +1,4 @@
-import { applyCandidateProbe, createCandidate, deduplicateCandidates } from "./candidate-utils.js";
+import { applyCandidateProbe, createCandidate, deduplicateCandidates, parseSrcset } from "./candidate-utils.js";
 import { createImageEntry } from "./image-model.js";
 
 let nextCaptureId = 0;
@@ -45,11 +45,32 @@ export class BrowserCaptureQueue {
       return { action: "removed", item: removed };
     }
 
+    return this.add(context);
+  }
+
+  add(context) {
+    const pageURL = normalizeCaptureUrl(context?.pageURL) || normalizeCaptureUrl(context?.frameURL);
+    const srcURL = normalizeCaptureUrl(context?.srcURL)
+      || normalizeCaptureUrl(context?.currentSrc)
+      || normalizeCaptureUrl(context?.src);
+    if (!srcURL) return { action: "ignored", item: null };
+    const captureKey = srcURL;
+    const existing = this.items.find((item) => item.captureKey === captureKey);
+    if (existing) return { action: "duplicate", item: existing };
+
     const linkURL = normalizeCaptureUrl(context?.linkURL);
+    const baseURL = pageURL || srcURL;
     const candidates = deduplicateCandidates([
-      createCandidate({ url: srcURL, sourceType: "src", confidence: "browser-context" }, context.pageURL || srcURL),
+      createCandidate({ url: context.currentSrc || srcURL, sourceType: "src", confidence: "browser-context" }, baseURL),
+      createCandidate({ url: context.src, sourceType: "src", confidence: "browser-context" }, baseURL),
+      ...parseSrcset(context.srcset, "srcset").map((candidate) => createCandidate(candidate, baseURL)),
+      createCandidate({ url: context.dataSrc, sourceType: "data-src" }, baseURL),
+      ...parseSrcset(context.dataSrcset, "data-srcset").map((candidate) => createCandidate(candidate, baseURL)),
+      createCandidate({ url: context.dataOriginal, sourceType: "data-original" }, baseURL),
+      createCandidate({ url: context.dataLazySrc, sourceType: "data-lazy-src" }, baseURL),
+      ...parseSrcset(context.dataLazySrcset, "data-srcset").map((candidate) => createCandidate(candidate, baseURL)),
       linkURL && linkURL !== srcURL
-        ? createCandidate({ url: linkURL, sourceType: "anchor-image", confidence: "explicit-link" }, context.pageURL || srcURL)
+        ? createCandidate({ url: linkURL, sourceType: "anchor-image", confidence: "explicit-link" }, baseURL)
         : null
     ]);
     const item = createImageEntry({
@@ -61,15 +82,26 @@ export class BrowserCaptureQueue {
       originalConfidence: "unknown",
       mayNotBeOriginal: true,
       status: "probing",
-      alt: context.altText || "浏览器采集图片"
+      alt: context.altText || "浏览器采集图片",
+      sourcePage: pageURL
     });
     Object.assign(item, {
       captureKey,
-      sourcePage: normalizeCaptureUrl(context.pageURL) || normalizeCaptureUrl(context.frameURL),
       capturedAt: Date.now()
     });
     this.items.push(item);
     return { action: "added", item };
+  }
+
+  addMany(contexts) {
+    const changes = { added: [], duplicates: [], ignored: [] };
+    for (const context of Array.isArray(contexts) ? contexts : []) {
+      const change = this.add(context);
+      if (change.action === "added") changes.added.push(change.item);
+      else if (change.action === "duplicate") changes.duplicates.push(change.item);
+      else changes.ignored.push(context);
+    }
+    return changes;
   }
 
   recalculateOrder() {

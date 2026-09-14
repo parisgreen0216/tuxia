@@ -2,9 +2,23 @@ const path = require("node:path");
 const fs = require("node:fs/promises");
 
 const THUMBNAIL_SIZES = new Set(["small", "medium", "large"]);
+const DEFAULT_SCROLL_SETTINGS = Object.freeze({ maxSteps: 500, stepDelayMs: 600, stableRounds: 8 });
 
 function normalizeThumbnailSize(value) {
   return THUMBNAIL_SIZES.has(value) ? value : "small";
+}
+
+function normalizeInteger(value, fallback, minimum, maximum) {
+  const number = Math.round(Number(value));
+  return Number.isFinite(number) ? Math.min(maximum, Math.max(minimum, number)) : fallback;
+}
+
+function normalizeScrollSettings(value = {}) {
+  return {
+    maxSteps: normalizeInteger(value.maxSteps, DEFAULT_SCROLL_SETTINGS.maxSteps, 50, 5000),
+    stepDelayMs: normalizeInteger(value.stepDelayMs, DEFAULT_SCROLL_SETTINGS.stepDelayMs, 100, 5000),
+    stableRounds: normalizeInteger(value.stableRounds, DEFAULT_SCROLL_SETTINGS.stableRounds, 2, 50)
+  };
 }
 
 function createSettingsStore(userDataDirectory, fsPromises = fs) {
@@ -17,11 +31,12 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
         lastDownloadDirectory: typeof value.lastDownloadDirectory === "string"
           ? value.lastDownloadDirectory
           : null,
-        thumbnailSize: normalizeThumbnailSize(value.thumbnailSize)
+        thumbnailSize: normalizeThumbnailSize(value.thumbnailSize),
+        scrollSettings: normalizeScrollSettings(value.scrollSettings)
       };
     } catch (error) {
       if (error.code === "ENOENT" || error.name === "SyntaxError") {
-        return { lastDownloadDirectory: null, thumbnailSize: "small" };
+        return { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: normalizeScrollSettings() };
       }
       throw error;
     }
@@ -35,4 +50,4 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
   return { read, write, settingsPath };
 }
 
-module.exports = { createSettingsStore, normalizeThumbnailSize };
+module.exports = { DEFAULT_SCROLL_SETTINGS, createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize };

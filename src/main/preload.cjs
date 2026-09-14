@@ -8,6 +8,8 @@ const api = {
   probeImageCandidates: (payload) => ipcRenderer.invoke("images:probe", payload),
   getThumbnailSize: () => ipcRenderer.invoke("preferences:get-thumbnail-size"),
   setThumbnailSize: (value) => ipcRenderer.invoke("preferences:set-thumbnail-size", value),
+  getScrollSettings: () => ipcRenderer.invoke("preferences:get-scroll-settings"),
+  setScrollSettings: (value) => ipcRenderer.invoke("preferences:set-scroll-settings", value),
   openBrowserMode: (payload) => ipcRenderer.invoke("browser:open", payload),
   navigateBrowser: (payload) => ipcRenderer.invoke("browser:navigate", payload),
   browserBack: () => ipcRenderer.invoke("browser:back"),
@@ -15,6 +17,10 @@ const api = {
   browserReload: () => ipcRenderer.invoke("browser:reload"),
   setBrowserBounds: (bounds) => ipcRenderer.invoke("browser:set-bounds", bounds),
   stopBrowserCapture: () => ipcRenderer.invoke("browser:stop-capture"),
+  startBrowserSelection: () => ipcRenderer.invoke("browser:start-selection"),
+  cancelBrowserSelection: () => ipcRenderer.invoke("browser:cancel-selection"),
+  startBrowserAutoScroll: () => ipcRenderer.invoke("browser:start-auto-scroll"),
+  stopBrowserAutoScroll: () => ipcRenderer.invoke("browser:stop-auto-scroll"),
   closeBrowserMode: () => ipcRenderer.invoke("browser:close"),
   getDownloadDirectory: () => ipcRenderer.invoke("folders:get-current"),
   chooseDownloadDirectory: () => ipcRenderer.invoke("folders:choose"),
@@ -41,6 +47,16 @@ const api = {
     const listener = (_event, context) => callback(context);
     ipcRenderer.on("browser:image-context", listener);
     return () => ipcRenderer.removeListener("browser:image-context", listener);
+  },
+  onBrowserSelectionResult: (callback) => {
+    const listener = (_event, result) => callback(result);
+    ipcRenderer.on("browser:selection-result", listener);
+    return () => ipcRenderer.removeListener("browser:selection-result", listener);
+  },
+  onBrowserAssistState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on("browser:assist-state", listener);
+    return () => ipcRenderer.removeListener("browser:assist-state", listener);
   }
 };
 
