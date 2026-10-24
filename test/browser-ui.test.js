@@ -50,8 +50,8 @@ test("浏览器工具栏、加载状态和已选缩略图区正确更新", async
   assert.equal(document.querySelector("#browserSelectBtn").textContent, "退出框选");
   document.querySelector("#browserSelectBtn").click();
   ui.setAssistState({ selectionActive: false, autoScroll: { active: true, step: 37, maxSteps: 500, imageCount: 186 } });
-  assert.equal(document.querySelector("#browserAutoScrollBtn").textContent, "停止滚动");
-  assert.match(document.querySelector("#browserAssistStatus").textContent, /37 \/ 500.*186/);
+  assert.equal(document.querySelector("#browserAutoScrollBtn").textContent, "停止采集");
+  assert.equal(document.querySelector("#browserAssistStatus").textContent, "正在采集全页 · 已发现 186 张");
   document.querySelector("#browserAutoScrollBtn").click();
   assert.deepEqual(calls.filter((item) => item[0].includes("selection") || item[0].includes("scroll")).map((item) => item[0]), [
     "start-selection", "start-scroll", "cancel-selection", "stop-scroll"

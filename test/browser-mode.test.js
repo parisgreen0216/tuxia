@@ -127,6 +127,7 @@ test("图片右键进入采集，普通文本右键被忽略且原生菜单被�
     mediaType: "image", srcURL: "https://example.test/thumb.jpg", linkURL: "https://example.test/image?id=1",
     pageURL: "https://example.test/gallery", frameURL: "https://example.test/gallery", hasImageContents: true
   });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(prevented, 2);
   assert.equal(sent.filter((item) => item.channel === "browser:image-context").length, 1);
   assert.equal(sent.at(-1).payload.linkURL, "https://example.test/image?id=1");
@@ -193,7 +194,7 @@ test("框选辅助脚本运行在1001隔离世界，页面导航后立即清理"
   assert.equal(sent.some((item) => item.channel === "browser:assist-state"), true);
 });
 
-test("右键采集前自动停止滚动，滚动不会自动产生采集结果", async () => {
+test("右键采集前先结束全页采集，完成事件先于右键切换事件", async () => {
   const { controller, sent } = harness();
   await controller.open();
   await controller.startAutoScroll({ maxSteps: 50, stepDelayMs: 100, stableRounds: 2 });
@@ -202,9 +203,12 @@ test("右键采集前自动停止滚动，滚动不会自动产生采集结果",
   controller.view.webContents.emit("context-menu", { preventDefault() {} }, {
     mediaType: "image", srcURL: "https://example.test/a.jpg", pageURL: "https://example.test/gallery"
   });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controller.assist.autoActive, false);
   assert.equal(sent.filter((item) => item.channel === "browser:image-context").length, 1);
   assert.equal(sent.filter((item) => item.channel === "browser:selection-result").length, 0);
+  assert.ok(sent.findIndex((item) => item.payload?.phase === "finished")
+    < sent.findIndex((item) => item.channel === "browser:image-context"));
 });
 
 test("WebContents意外销毁时立即清理自动滚动计时器", async () => {

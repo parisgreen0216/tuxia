@@ -1,6 +1,7 @@
 const path = require("node:path");
 const { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } = require("electron");
 const { BrowserModeController } = require("./browser-mode.cjs");
+const { ComicBookService } = require("./comic-book-service.cjs");
 const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
@@ -14,9 +15,22 @@ let scrollSettings = normalizeScrollSettings();
 let webpSaveMode = "jpg";
 let settingsStore = null;
 let browserController = null;
+let comicRootDirectory = null;
+let lastComicOutputDirectory = null;
+let comicWorkDirectory = null;
+let preparedComicUrl = null;
 
 const pageFetcher = new PageFetcher({
   userAgent: `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`
+});
+
+const comicService = new ComicBookService({
+  pageFetcher,
+  onProgress: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("comics:progress", progress);
+    }
+  }
 });
 
 async function persistSettings() {
@@ -148,6 +162,101 @@ function registerIpcHandlers() {
     }
   });
   ipcMain.handle("folders:get-current", () => describeDirectory(currentDirectory));
+  ipcMain.handle("comics:identify", async (event, payload) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) {
+        throw Object.assign(new Error("漫画分析请求来源无效"), { code: "forbidden" });
+      }
+      const url = sanitizeHttpUrl(payload?.url, "漫画目录必须使用 HTTP 或 HTTPS");
+      const catalog = await comicService.identify(url);
+      return { ok: true, workTitle: catalog.workTitle, catalogUrl: catalog.catalogUrl, chapterCount: catalog.chapterCount, chapters: catalog.chapters.map(({ order, name, url }) => ({ order, name, url })) };
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+  ipcMain.handle("comics:choose-directory", async (event) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) {
+        throw Object.assign(new Error("漫画目录选择请求来源无效"), { code: "forbidden" });
+      }
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: "选择漫画保存位置或已有任务目录",
+        defaultPath: comicRootDirectory || currentDirectory || undefined,
+        properties: ["openDirectory", "createDirectory"]
+      });
+      if (result.canceled || !result.filePaths[0]) return { ok: true, canceled: true, directory: comicRootDirectory };
+      comicRootDirectory = path.resolve(result.filePaths[0]);
+      comicWorkDirectory = null;
+      preparedComicUrl = null;
+      const existing = await comicService.taskStore.read(comicRootDirectory);
+      if (existing) {
+        comicWorkDirectory = comicRootDirectory;
+        lastComicOutputDirectory = comicRootDirectory;
+        return { ok: true, canceled: false, directory: comicRootDirectory, existingTask: await comicService.inspectTask(comicRootDirectory) };
+      }
+      return { ok: true, canceled: false, directory: comicRootDirectory, existingTask: null };
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+  ipcMain.handle("comics:prepare", async (event, payload) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) {
+        throw Object.assign(new Error("漫画下载请求来源无效"), { code: "forbidden" });
+      }
+      const url = sanitizeHttpUrl(payload?.url, "漫画目录必须使用 HTTP 或 HTTPS");
+      if (!comicRootDirectory) throw Object.assign(new Error("请先选择漫画保存位置"), { code: "directory-required" });
+      const result = await comicService.prepare(url, comicRootDirectory);
+      comicWorkDirectory = result.workDirectory;
+      preparedComicUrl = result.catalogUrl;
+      lastComicOutputDirectory = result.workDirectory;
+      return result;
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
+  ipcMain.handle("comics:start", async (event, payload) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) throw Object.assign(new Error("漫画下载请求来源无效"), { code: "forbidden" });
+      if (!comicRootDirectory || !comicWorkDirectory) throw Object.assign(new Error("请先识别章节并选择保存位置"), { code: "directory-required" });
+      const url = sanitizeHttpUrl(payload?.url, "漫画目录必须使用 HTTP 或 HTTPS");
+      if (url !== preparedComicUrl) throw Object.assign(new Error("漫画目录已变化，请重新识别并确认保存位置"), { code: "comic-catalog-changed" });
+      const result = await comicService.startBook({ catalogUrl: url, rootDirectory: comicRootDirectory, selectedOrders: payload?.selectedOrders });
+      lastComicOutputDirectory = result.workDirectory;
+      return result;
+    } catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("comics:resume", async (event, payload) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) throw Object.assign(new Error("漫画恢复请求来源无效"), { code: "forbidden" });
+      if (!comicWorkDirectory) throw Object.assign(new Error("请先选择已有漫画任务目录"), { code: "directory-required" });
+      return await comicService.resumeBook(comicWorkDirectory, Boolean(payload?.retryIncomplete));
+    } catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("comics:verify", async (event) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) throw Object.assign(new Error("漫画复核请求来源无效"), { code: "forbidden" });
+      if (!comicWorkDirectory) throw Object.assign(new Error("请先选择已有漫画任务目录"), { code: "directory-required" });
+      return await comicService.verifyBook(comicWorkDirectory);
+    } catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("comics:stop", async (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) return errorResult(Object.assign(new Error("漫画任务停止请求来源无效"), { code: "forbidden" }));
+    try { return { ok: true, stopped: await comicService.pauseAndPersist() }; }
+    catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("comics:open-output", async (event) => {
+    try {
+      if (!mainWindow || event.sender !== mainWindow.webContents) {
+        throw Object.assign(new Error("打开漫画目录请求来源无效"), { code: "forbidden" });
+      }
+      if (!lastComicOutputDirectory) throw new Error("尚无漫画下载结果");
+      const message = await shell.openPath(lastComicOutputDirectory);
+      return message ? errorResult(new Error(message)) : { ok: true };
+    } catch (error) {
+      return errorResult(error);
+    }
+  });
   ipcMain.handle("preferences:get-thumbnail-size", () => thumbnailSize);
   ipcMain.handle("preferences:set-thumbnail-size", async (_event, value) => {
     thumbnailSize = normalizeThumbnailSize(value);
@@ -286,7 +395,22 @@ function createMainWindow() {
     if (/^https:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
+  let closingComic = false;
+  mainWindow.on("close", (event) => {
+    if (closingComic || !comicService.activeBook) return;
+    event.preventDefault();
+    closingComic = true;
+    comicService.pauseAndPersist().catch((error) => console.error("[comic-close]", error))
+      .finally(async () => {
+        const deadline = Date.now() + 5000;
+        while (comicService.activeBook && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+      });
+  });
   mainWindow.on("closed", () => {
+    comicService.stop();
     browserController?.close();
     browserController = null;
     mainWindow = null;

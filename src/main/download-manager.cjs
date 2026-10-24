@@ -92,6 +92,7 @@ class DownloadManager {
     this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
     this.onProgress = options.onProgress ?? (() => {});
     this.webpConverter = options.webpConverter ?? createWebpConverter();
+    this.resolveDownloadedExtension = options.resolveDownloadedExtension ?? null;
     this.jobs = new Map();
     this.active = false;
   }
@@ -213,7 +214,7 @@ class DownloadManager {
       if (!response.ok) throw new DownloadError(`HTTP ${response.status}`, "http-error");
       if (!response.body) throw new DownloadError("服务器未返回图片内容", "empty-response");
 
-      const responseExtension = resolveResponseExtension(response, entry);
+      const responseExtension = this.resolveDownloadedExtension ? null : resolveResponseExtension(response, entry);
       partPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}.part`);
 
       await pipeline(
@@ -222,7 +223,9 @@ class DownloadManager {
       );
 
       let completedPartPath = partPath;
-      let extension = responseExtension;
+      let extension = this.resolveDownloadedExtension
+        ? await this.resolveDownloadedExtension(partPath)
+        : responseExtension;
       entry.dynamicWebpPreserved = false;
       if (responseExtension === "webp" && job.webpSaveMode === "jpg") {
         convertedPartPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}-converted.part`);
@@ -237,6 +240,7 @@ class DownloadManager {
 
       const filename = `${formatNumber(entry.assignedNumber)}.${extension}`;
       const finalPath = path.join(job.directory, filename);
+      if (this.resolveDownloadedExtension) await this.assertNoKnownConflicts(job.directory, [entry]);
       try {
         await this.fsPromises.access(finalPath);
         throw new DownloadError(`文件已存在：${filename}`, "filename-conflict");

@@ -22,13 +22,14 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   });
 
   assert.deepEqual(Object.keys(exposed).sort(), [
-    "browserBack", "browserForward", "browserReload", "cancelBrowserSelection", "chooseDownloadDirectory", "closeBrowserMode",
+    "browserBack", "browserForward", "browserReload", "cancelBrowserSelection", "chooseComicDirectory", "chooseDownloadDirectory", "closeBrowserMode",
+    "identifyComic", "prepareComic", "startComicBook", "resumeComicBook", "pauseComicDownload", "verifyComicBook",
     "electronVersion", "fetchPageHtml", "getDownloadDirectory", "getScrollSettings", "getThumbnailSize", "getWebpSaveMode", "isDesktop", "navigateBrowser",
-    "onBrowserAssistState", "onBrowserImageContext", "onBrowserSelectionResult", "onBrowserState", "onDownloadProgress", "onImageProbeProgress",
-    "openBrowserMode", "openDownloadDirectory", "platform", "probeImageCandidates",
+    "onBrowserAssistState", "onBrowserFullPageCapture", "onBrowserImageContext", "onBrowserSelectionResult", "onBrowserState", "onComicProgress", "onDownloadProgress", "onImageProbeProgress",
+    "openBrowserMode", "openComicOutput", "openDownloadDirectory", "platform", "probeImageCandidates",
     "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setScrollSettings", "setThumbnailSize", "setWebpSaveMode",
     "startBrowserAutoScroll", "startBrowserSelection", "startDownload", "stopBrowserAutoScroll", "stopBrowserCapture"
-  ]);
+  ].sort());
   assert.equal(/require\(["']node:fs/.test(source), false);
   assert.equal("readFile" in exposed, false);
   assert.equal("writeFile" in exposed, false);
@@ -49,4 +50,12 @@ test("网页读取IPC只接收URL并校验调用方，不开放请求头控制",
   assert.match(preload, /fetchPageHtml:\s*\(url\).*pages:fetch-html.*\{ url \}/);
   assert.equal(/fetchPageHtml:\s*\([^)]*headers/.test(preload), false);
   assert.match(main, /pages:fetch-html[\s\S]*event\.sender !== mainWindow\.webContents/);
+});
+
+test("漫画复核只经受限IPC进入主进程，网页和渲染层没有任意文件接口", () => {
+  const preload = fs.readFileSync(new URL("../src/main/preload.cjs", import.meta.url), "utf8");
+  const main = fs.readFileSync(new URL("../src/main/main.cjs", import.meta.url), "utf8");
+  assert.match(preload, /verifyComicBook:\s*\(\)\s*=>\s*ipcRenderer\.invoke\("comics:verify"\)/);
+  assert.match(main, /ipcMain\.handle\("comics:verify",[\s\S]*?event\.sender !== mainWindow\.webContents/);
+  assert.equal(/comics:test-close-window/.test(main + preload), false, "临时诊断IPC必须移除");
 });

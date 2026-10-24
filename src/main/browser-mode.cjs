@@ -100,8 +100,12 @@ class BrowserModeController {
       if (!this.acceptingCaptures) return;
       const context = imageContextFromParams(params);
       if (context) {
-        this.assist.stopAutoScroll("right-click");
-        this.send("browser:image-context", context);
+        const finishingFullPage = this.assist.autoActive || this.assist.fullPageFinalizing;
+        const sendContext = () => {
+          if (this.acceptingCaptures) this.send("browser:image-context", context);
+        };
+        if (finishingFullPage) Promise.resolve(this.assist.stopAutoScroll("right-click")).then(sendContext).catch(() => {});
+        else sendContext();
       }
     });
     contents.on("did-start-navigation", (_event, _url, _isInPlace, isMainFrame) => {

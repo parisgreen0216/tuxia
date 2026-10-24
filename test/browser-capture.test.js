@@ -218,3 +218,38 @@ test("框选候选异步乱序完成不会改变视觉入队顺序", async () =>
     "https://example.test/c-thumb.jpg"
   ]);
 });
+
+test("全页采集重复扫描只合并候选，picture/source候选进入现有解析链", () => {
+  const captures = new BrowserCaptureQueue();
+  captures.add({
+    srcURL: "https://example.test/thumb.jpg",
+    pictureSrcset: "/large-1600.webp 1600w, /large-3200.webp 3200w",
+    pageURL: "https://example.test/gallery"
+  });
+  const duplicate = captures.add({
+    srcURL: "https://example.test/thumb.jpg",
+    dataOriginal: "/original.jpg",
+    pageURL: "https://example.test/gallery"
+  });
+  assert.equal(duplicate.action, "duplicate");
+  assert.equal(captures.getAll().length, 1);
+  assert.equal(captures.getAll()[0].candidates.some((item) => item.sourceType === "picture-srcset"), true);
+  assert.equal(captures.getAll()[0].candidates.some((item) => item.url.endsWith("/original.jpg")), true);
+});
+
+test("全页采集完成只校正本轮子集视觉顺序，不打乱既有右键条目", () => {
+  const captures = new BrowserCaptureQueue();
+  captures.toggle(context("manual"));
+  captures.addMany([context("c"), context("a"), context("b")]);
+  captures.reorderSubset([
+    "https://example.test/a-thumb.jpg",
+    "https://example.test/b-thumb.jpg",
+    "https://example.test/c-thumb.jpg"
+  ]);
+  assert.deepEqual(captures.getAll().map((item) => item.captureKey), [
+    "https://example.test/manual-thumb.jpg",
+    "https://example.test/a-thumb.jpg",
+    "https://example.test/b-thumb.jpg",
+    "https://example.test/c-thumb.jpg"
+  ]);
+});

@@ -5,6 +5,14 @@ const api = {
   platform: process.platform,
   electronVersion: process.versions.electron,
   fetchPageHtml: (url) => ipcRenderer.invoke("pages:fetch-html", { url }),
+  identifyComic: (url) => ipcRenderer.invoke("comics:identify", { url }),
+  chooseComicDirectory: () => ipcRenderer.invoke("comics:choose-directory"),
+  prepareComic: (url) => ipcRenderer.invoke("comics:prepare", { url }),
+  startComicBook: (url, selectedOrders) => ipcRenderer.invoke("comics:start", { url, selectedOrders }),
+  resumeComicBook: (retryIncomplete) => ipcRenderer.invoke("comics:resume", { retryIncomplete }),
+  verifyComicBook: () => ipcRenderer.invoke("comics:verify"),
+  pauseComicDownload: () => ipcRenderer.invoke("comics:stop"),
+  openComicOutput: () => ipcRenderer.invoke("comics:open-output"),
   probeImageCandidates: (payload) => ipcRenderer.invoke("images:probe", payload),
   getThumbnailSize: () => ipcRenderer.invoke("preferences:get-thumbnail-size"),
   setThumbnailSize: (value) => ipcRenderer.invoke("preferences:set-thumbnail-size", value),
@@ -35,6 +43,11 @@ const api = {
     ipcRenderer.on("downloads:progress", listener);
     return () => ipcRenderer.removeListener("downloads:progress", listener);
   },
+  onComicProgress: (callback) => {
+    const listener = (_event, progress) => callback(progress);
+    ipcRenderer.on("comics:progress", listener);
+    return () => ipcRenderer.removeListener("comics:progress", listener);
+  },
   onImageProbeProgress: (callback) => {
     const listener = (_event, progress) => callback(progress);
     ipcRenderer.on("images:probe-progress", listener);
@@ -54,6 +67,11 @@ const api = {
     const listener = (_event, result) => callback(result);
     ipcRenderer.on("browser:selection-result", listener);
     return () => ipcRenderer.removeListener("browser:selection-result", listener);
+  },
+  onBrowserFullPageCapture: (callback) => {
+    const listener = (_event, result) => callback(result);
+    ipcRenderer.on("browser:full-page-capture", listener);
+    return () => ipcRenderer.removeListener("browser:full-page-capture", listener);
   },
   onBrowserAssistState: (callback) => {
     const listener = (_event, state) => callback(state);

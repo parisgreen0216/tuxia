@@ -1,4 +1,5 @@
 import { collectImagesFromHtml } from "./collector.js";
+import { createComicUI } from "./comic-ui.js";
 import {
   browserBack,
   browserForward,
@@ -9,6 +10,7 @@ import {
   navigateBrowser,
   onBrowserAssistState,
   onBrowserImageContext,
+  onBrowserFullPageCapture,
   onBrowserSelectionResult,
   onBrowserState,
   openBrowserMode,
@@ -45,6 +47,7 @@ let activeProbeRequestId = null;
 let currentSourceUrl = null;
 let screenBeforeBrowser = "hero";
 const browserCaptures = new BrowserCaptureQueue();
+let fullPageAddedKeys = new Set();
 const browserResolver = new BrowserCaptureResolver(
   browserCaptures,
   (urls, requestId) => probeImageCandidates(urls, requestId),
@@ -67,7 +70,7 @@ const browserUI = createBrowserUI({
   onCancelSelection: () => cancelBrowserSelection(),
   onStartAutoScroll: async () => {
     const result = await startBrowserAutoScroll();
-    if (!result.ok) browserUI.showAssistMessage(result.error?.message || "无法开始自动滚动");
+    if (!result.ok) browserUI.showAssistMessage(result.error?.message || "无法开始采集全页");
   },
   onStopAutoScroll: () => stopBrowserAutoScroll(),
   onSaveScrollSettings: (value) => setScrollSettings(value),
@@ -272,6 +275,7 @@ document.querySelector("#collectionBrowserBtn").addEventListener("click", () => 
 
 document.querySelector("#browserModeBtn").addEventListener("click", () => enterBrowserMode());
 document.querySelector("#browserModeHeroBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));
+createComicUI();
 
 onBrowserState((state) => {
   browserUI.setState(state);
@@ -292,6 +296,26 @@ onBrowserSelectionResult((result) => {
     ? `本次加入 ${changes.added.length} 张${changes.duplicates.length ? `，忽略重复 ${changes.duplicates.length} 张` : ""}`
     : "该区域没有新的可采集图片");
   if (changes.added.length) browserResolver.schedule();
+});
+
+onBrowserFullPageCapture((result) => {
+  if (result?.phase === "started") {
+    fullPageAddedKeys = new Set();
+    return;
+  }
+  if (result?.phase === "batch") {
+    const changes = browserCaptures.addMany(result.items);
+    changes.added.forEach((item) => fullPageAddedKeys.add(item.captureKey));
+    browserUI.renderSelection(browserCaptures.getAll());
+    if (changes.added.length || changes.duplicates.length) browserResolver.schedule();
+    return;
+  }
+  if (result?.phase === "finished") {
+    browserCaptures.addMany(result.items);
+    browserCaptures.reorderSubset((result.items || []).map((item) => item.srcURL).filter((key) => fullPageAddedKeys.has(key)));
+    browserUI.renderSelection(browserCaptures.getAll());
+    browserResolver.schedule();
+  }
 });
 
 onBrowserAssistState((state) => browserUI.setAssistState(state));

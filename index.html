@@ -52,7 +52,10 @@
           部分网站用脚本加载图片，只能收到写在页面里的图。
         </p>
 
-        <button class="btn ghost compact browser-entry" id="browserModeHeroBtn">浏览器模式</button>
+        <div class="hero-tools">
+          <button class="btn ghost compact" id="browserModeHeroBtn">浏览器模式</button>
+          <button class="btn ghost compact" id="comicEntryBtn">漫画下载</button>
+        </div>
 
         <div class="collection-failure hidden" id="collectionFailure" role="alert">
           <strong>普通抓取失败</strong>
@@ -69,6 +72,21 @@
           <button class="example-btn" data-url="https://www.nasa.gov">NASA 官网</button>
           <button class="example-btn" data-url="https://unsplash.com">Unsplash</button>
         </div>
+      </section>
+
+      <section class="comic-workspace hidden" id="comicWorkspace" aria-label="漫画下载">
+        <div class="comic-heading"><div><p class="eyebrow">COMIC DOWNLOAD</p><h2>漫画下载</h2></div><button class="btn ghost compact" id="comicReturnBtn">返回图匣</button></div>
+        <div class="comic-input-row"><input type="url" id="comicUrl" placeholder="粘贴漫画目录网址" autocomplete="off" spellcheck="false" /><button class="btn primary compact" id="comicIdentifyBtn">识别章节</button></div>
+        <div class="comic-overview hidden" id="comicOverview">
+          <div class="comic-overview-top"><strong id="comicWorkTitle"></strong><span id="comicChapterCount"></span></div>
+          <div class="comic-range"><label>开始章节<input type="number" id="comicStartOrder" min="1" step="1" /></label><label>结束章节<input type="number" id="comicEndOrder" min="1" step="1" /></label><span id="comicSelectedCount"></span></div>
+          <div class="comic-chapter-list" id="comicChapterList"></div>
+        </div>
+        <div class="comic-save-row"><span id="comicDirectory">尚未选择文件夹</span><button class="btn ghost compact" id="comicChooseBtn">选择文件夹 / 已有任务</button></div>
+        <div class="comic-existing hidden" id="comicExisting"></div>
+        <div class="comic-actions"><button class="btn primary" id="comicStartBtn" disabled>开始下载</button><button class="btn ghost hidden" id="comicPauseBtn">暂停</button><button class="btn ghost hidden" id="comicResumeBtn">继续任务</button><button class="btn ghost hidden" id="comicVerifyBtn">复核文件</button><button class="btn ghost hidden" id="comicRetryBtn">只重试未完成</button><button class="btn ghost hidden" id="comicOpenBtn">打开保存文件夹</button></div>
+        <div class="comic-progress" id="comicProgress" aria-live="polite">输入目录网址并识别章节。</div>
+        <div class="comic-report hidden" id="comicReport"></div>
       </section>
 
       <!-- Results -->
@@ -164,7 +182,7 @@
         <input id="browserAddress" type="url" placeholder="输入网页地址" autocomplete="off" spellcheck="false" />
         <button class="btn primary compact" id="browserGoBtn">打开</button>
         <button class="btn ghost compact" id="browserSelectBtn">框选</button>
-        <button class="btn ghost compact" id="browserAutoScrollBtn">自动滚动</button>
+        <button class="btn ghost compact" id="browserAutoScrollBtn">采集全页</button>
         <button class="browser-nav" id="browserScrollSettingsBtn" aria-label="高级滚动设置" title="高级滚动设置">⚙</button>
         <button class="btn primary compact" id="browserFinishBtn">结束采集</button>
       </div>

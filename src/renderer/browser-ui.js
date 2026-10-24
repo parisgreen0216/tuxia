@@ -90,11 +90,11 @@ export function createBrowserUI(handlers) {
     elements.select.textContent = assistState.selectionActive ? "退出框选" : "框选";
     elements.select.classList.toggle("primary", assistState.selectionActive);
     elements.select.classList.toggle("ghost", !assistState.selectionActive);
-    elements.autoScroll.textContent = assistState.autoScroll.active ? "停止滚动" : "自动滚动";
+    elements.autoScroll.textContent = assistState.autoScroll.active ? "停止采集" : "采集全页";
     elements.autoScroll.classList.toggle("primary", assistState.autoScroll.active);
     elements.autoScroll.classList.toggle("ghost", !assistState.autoScroll.active);
     if (assistState.autoScroll.active) {
-      elements.assistStatus.textContent = `自动滚动中 · ${assistState.autoScroll.step} / ${assistState.autoScroll.maxSteps} · 页面图片 ${assistState.autoScroll.imageCount}`;
+      elements.assistStatus.textContent = `正在采集全页 · 已发现 ${assistState.autoScroll.imageCount} 张`;
     } else {
       elements.assistStatus.textContent = assistState.message || "";
     }

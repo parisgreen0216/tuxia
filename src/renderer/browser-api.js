@@ -20,4 +20,5 @@ export const closeBrowserMode = () => desktopApi().closeBrowserMode();
 export const onBrowserState = (callback) => desktopApi().onBrowserState(callback);
 export const onBrowserImageContext = (callback) => desktopApi().onBrowserImageContext(callback);
 export const onBrowserSelectionResult = (callback) => desktopApi().onBrowserSelectionResult(callback);
+export const onBrowserFullPageCapture = (callback) => desktopApi().onBrowserFullPageCapture(callback);
 export const onBrowserAssistState = (callback) => desktopApi().onBrowserAssistState(callback);
