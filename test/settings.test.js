@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createSettingsStore, normalizeScrollSettings, normalizeWebpSaveMode } from "../src/main/settings.cjs";
+import { createSettingsStore, normalizeReaderWidth, normalizeScrollSettings, normalizeWebpSaveMode } from "../src/main/settings.cjs";
 
 test("保存目录配置可读取并可重复更新", async (context) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-settings-test-"));
@@ -11,11 +11,21 @@ test("保存目录配置可读取并可重复更新", async (context) => {
   const store = createSettingsStore(directory);
 
   const defaults = { maxSteps: 500, stepDelayMs: 600, stableRounds: 8 };
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: defaults, webpSaveMode: "jpg" });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: defaults, webpSaveMode: "jpg", readerWidth: 900 });
   await store.write({ lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original" });
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original" });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original", readerWidth: 900 });
   await store.write({ lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium" });
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium", scrollSettings: defaults, webpSaveMode: "jpg" });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium", scrollSettings: defaults, webpSaveMode: "jpg", readerWidth: 900 });
+});
+
+test("漫画阅读宽度默认900并持久化，非法值受限", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-reader-settings-test-"));
+  context.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const store = createSettingsStore(directory);
+  assert.equal(normalizeReaderWidth(9999), 1400);
+  assert.equal(normalizeReaderWidth(100), 500);
+  await store.write({ readerWidth: 1150 });
+  assert.equal((await createSettingsStore(directory).read()).readerWidth, 1150);
 });
 
 test("缩略图模式无效或缺失时回到小图", async (context) => {

@@ -13,6 +13,11 @@ function normalizeWebpSaveMode(value) {
   return WEBP_SAVE_MODES.has(value) ? value : "jpg";
 }
 
+function normalizeReaderWidth(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(1400, Math.max(500, Math.round(number / 50) * 50)) : 900;
+}
+
 function normalizeInteger(value, fallback, minimum, maximum) {
   const number = Math.round(Number(value));
   return Number.isFinite(number) ? Math.min(maximum, Math.max(minimum, number)) : fallback;
@@ -38,11 +43,12 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
           : null,
         thumbnailSize: normalizeThumbnailSize(value.thumbnailSize),
         scrollSettings: normalizeScrollSettings(value.scrollSettings),
-        webpSaveMode: normalizeWebpSaveMode(value.webpSaveMode)
+        webpSaveMode: normalizeWebpSaveMode(value.webpSaveMode),
+        readerWidth: normalizeReaderWidth(value.readerWidth)
       };
     } catch (error) {
       if (error.code === "ENOENT" || error.name === "SyntaxError") {
-        return { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: normalizeScrollSettings(), webpSaveMode: "jpg" };
+        return { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: normalizeScrollSettings(), webpSaveMode: "jpg", readerWidth: 900 };
       }
       throw error;
     }
@@ -56,4 +62,4 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
   return { read, write, settingsPath };
 }
 
-module.exports = { DEFAULT_SCROLL_SETTINGS, createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, normalizeWebpSaveMode };
+module.exports = { DEFAULT_SCROLL_SETTINGS, createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, normalizeWebpSaveMode, normalizeReaderWidth };

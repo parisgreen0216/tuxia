@@ -1,0 +1,108 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const os = require("node:os");
+const path = require("node:path");
+const sharp = require("sharp");
+const { app, BrowserWindow, ipcMain, protocol, session } = require("electron");
+const { ReaderService } = require("../src/main/reader-service.cjs");
+const { createReaderProgressStore } = require("../src/main/reader-progress.cjs");
+
+protocol.registerSchemesAsPrivileged([{ scheme: "tuxia-reader", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+app.on("window-all-closed", () => {});
+const keepAlive = setInterval(() => {}, 1000);
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function waitUntil(window, condition) {
+  for (let i = 0; i < 120; i += 1) {
+    if (await window.webContents.executeJavaScript(condition)) return;
+    await delay(50);
+  }
+  throw new Error(`阅读界面未达到预期：${condition}`);
+}
+
+async function main() {
+  process.stderr.write("Reader Electron smoke starting\n");
+  sharp.cache(false);
+  const temp = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-reader-electron-"));
+  const work = path.join(temp, "测试漫画");
+  await fs.mkdir(work);
+  let window;
+  try {
+    for (const chapter of ["第2話", "第10話", "最終話"]) {
+      const directory = path.join(work, chapter);
+      await fs.mkdir(directory);
+      for (const [index, format] of ["jpeg", "png", "webp"].entries()) {
+        const extension = format === "jpeg" ? "jpg" : format;
+        await sharp({ create: { width: 400, height: 800, channels: 3, background: "white" } })
+          .toFormat(format).toFile(path.join(directory, `${String(index + 1).padStart(3, "0")}.${extension}`));
+      }
+    }
+    const service = new ReaderService(createReaderProgressStore(path.join(temp, "app-data")));
+    session.defaultSession.protocol.handle("tuxia-reader", (request) => service.imageResponse(request.url));
+    let readerWidth = 900;
+    const handlers = {
+      "app:version": () => require("../package.json").version,
+      "reader:choose-directory": async () => ({ ok: true, canceled: false, catalog: await service.openDirectory(work) }),
+      "reader:get-catalog": async () => ({ ok: true, catalog: await service.catalog() }),
+      "reader:open-chapter": async (_event, order) => ({ ok: true, chapter: await service.openChapter(order) }),
+      "reader:close-chapter": () => { service.closeChapter(); return { ok: true }; },
+      "reader:save-progress": async (_event, value) => ({ ok: true, position: await service.saveProgress(value) }),
+      "reader:get-width": () => readerWidth,
+      "reader:set-width": (_event, value) => { readerWidth = value; return value; },
+      "reader:get-fullscreen": () => window.isFullScreen(),
+      "reader:set-fullscreen": (_event, value) => { window.setFullScreen(value); return window.isFullScreen(); },
+      "folders:get-current": () => ({ ok: true, directory: null, available: false, nextNumber: 1 }),
+      "preferences:get-thumbnail-size": () => "small",
+      "preferences:get-webp-save-mode": () => "jpg",
+      "preferences:get-scroll-settings": () => ({ maxSteps: 500, stepDelayMs: 600, stableRounds: 8 })
+    };
+    for (const [channel, handler] of Object.entries(handlers)) ipcMain.handle(channel, handler);
+    window = new BrowserWindow({ show: true, width: 1100, height: 760, webPreferences: {
+      preload: path.join(__dirname, "../src/main/preload.cjs"), nodeIntegration: false, contextIsolation: true, sandbox: true
+    } });
+    const errors = [];
+    window.webContents.on("console-message", (_event, level, message) => { if (level >= 3) errors.push(message); });
+    await window.loadFile(path.join(__dirname, "../index.html"));
+    const evaluate = (script) => window.webContents.executeJavaScript(script);
+    await waitUntil(window, "document.querySelector('#appVersion').textContent === 'v0.7.0'");
+    await evaluate("document.querySelector('#readerEntryBtn').click()");
+    await evaluate("document.querySelector('#readerChooseBtn').click()");
+    await waitUntil(window, "document.querySelectorAll('.reader-chapter-row').length === 3");
+    assert.deepEqual(await evaluate("[...document.querySelectorAll('.reader-chapter-row strong')].map(x => x.textContent)"), ["第2話", "第10話", "最終話"]);
+    await evaluate("document.querySelector('.reader-chapter-row').click()");
+    await waitUntil(window, "document.querySelectorAll('.reader-page-item').length === 3");
+    await waitUntil(window, "document.querySelector('.reader-page-item img').naturalWidth === 400");
+    assert.equal(await evaluate("document.querySelector('#readerCurrentChapter').textContent"), "第2話");
+    assert.equal(await evaluate("document.querySelector('#readerEndPreviousBtn').classList.contains('hidden')"), true);
+    await evaluate("document.querySelector('#readerWidth').value = 1150; document.querySelector('#readerWidth').dispatchEvent(new Event('input'))");
+    assert.equal(await evaluate("document.querySelector('#readerWidthValue').textContent"), "1150px");
+    await delay(100);
+    await evaluate("window.scrollTo(0, document.body.scrollHeight)");
+    await waitUntil(window, "window.scrollY > 1000");
+    await delay(900);
+    assert.equal((await service.catalog()).progress.chapters[0].read, true);
+    await evaluate("document.querySelector('#readerEndNextBtn').click()");
+    await waitUntil(window, "document.querySelector('#readerCurrentChapter').textContent === '第10話'");
+    assert.equal(await evaluate("document.querySelectorAll('.reader-page-item').length"), 3);
+    await evaluate("document.querySelector('#readerBackBtn').click()");
+    await waitUntil(window, "!document.querySelector('#readerCatalogWorkspace').classList.contains('hidden')");
+    assert.match(await evaluate("document.querySelector('#readerRecent').textContent"), /第10話/);
+    await evaluate("document.querySelector('#readerContinueBtn').click()");
+    await waitUntil(window, "document.querySelector('#readerCurrentChapter').textContent === '第10話'");
+    await evaluate("document.querySelector('#readerFullscreenBtn').click()");
+    await waitUntil(window, "window.innerWidth > 1100");
+    assert.equal(window.isFullScreen(), true);
+    await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
+    await waitUntil(window, "window.innerWidth <= 1100");
+    assert.equal(window.isFullScreen(), false);
+    const closingPosition = new Promise((resolve) => ipcMain.once("reader:closing-position", (_event, value) => resolve(value)));
+    window.webContents.send("reader:request-close-position");
+    assert.equal((await Promise.race([closingPosition, delay(2000).then(() => { throw new Error("关闭前阅读进度未上报"); })])).chapter, 1);
+    assert.equal(errors.length, 0, errors.join("\n"));
+    process.stderr.write("Reader Electron smoke passed: directory, natural order, actual image render, width, read-state, continue, fullscreen/Esc\n");
+  } finally {
+    window?.destroy();
+    await fs.rm(temp, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });
+  }
+}
+
+app.whenReady().then(main).then(() => { clearInterval(keepAlive); app.quit(); }).catch((error) => { clearInterval(keepAlive); console.error(error); app.exit(1); });

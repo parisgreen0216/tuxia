@@ -1,12 +1,17 @@
 const path = require("node:path");
-const { app, BrowserWindow, dialog, ipcMain, session, shell, WebContentsView } = require("electron");
+const { version: productVersion } = require("../../package.json");
+const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell, WebContentsView } = require("electron");
 const { BrowserModeController } = require("./browser-mode.cjs");
 const { ComicBookService } = require("./comic-book-service.cjs");
 const { DownloadManager } = require("./download-manager.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
 const { PageFetcher } = require("./page-fetcher.cjs");
-const { createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, normalizeWebpSaveMode } = require("./settings.cjs");
+const { ReaderService } = require("./reader-service.cjs");
+const { createReaderProgressStore } = require("./reader-progress.cjs");
+const { createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, normalizeWebpSaveMode, normalizeReaderWidth } = require("./settings.cjs");
+
+protocol.registerSchemesAsPrivileged([{ scheme: "tuxia-reader", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 let mainWindow = null;
 let currentDirectory = null;
@@ -14,6 +19,10 @@ let thumbnailSize = "small";
 let scrollSettings = normalizeScrollSettings();
 let webpSaveMode = "jpg";
 let settingsStore = null;
+let readerService = null;
+let readerProgressStore = null;
+let readerWidth = 900;
+let resolveReaderClose = null;
 let browserController = null;
 let comicRootDirectory = null;
 let lastComicOutputDirectory = null;
@@ -38,7 +47,8 @@ async function persistSettings() {
     lastDownloadDirectory: currentDirectory,
     thumbnailSize,
     scrollSettings,
-    webpSaveMode
+    webpSaveMode,
+    readerWidth
   });
 }
 
@@ -150,6 +160,46 @@ function sanitizeImageRequests(requests) {
 }
 
 function registerIpcHandlers() {
+  ipcMain.on("reader:closing-position", (event, value) => {
+    if (mainWindow && event.sender === mainWindow.webContents && resolveReaderClose) {
+      const resolve = resolveReaderClose;
+      resolveReaderClose = null;
+      resolve(value);
+    }
+  });
+  const requireReaderSender = (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents) throw Object.assign(new Error("阅读请求来源无效"), { code: "forbidden" });
+  };
+  ipcMain.handle("app:version", (event) => { requireReaderSender(event); return productVersion; });
+  ipcMain.handle("reader:choose-directory", async (event) => {
+    try {
+      requireReaderSender(event);
+      const result = await dialog.showOpenDialog(mainWindow, { title: "选择本地漫画文件夹", properties: ["openDirectory"] });
+      if (result.canceled || !result.filePaths[0]) return { ok: true, canceled: true };
+      return { ok: true, canceled: false, catalog: await readerService.openDirectory(result.filePaths[0]) };
+    } catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("reader:get-catalog", async (event) => {
+    try { requireReaderSender(event); return { ok: true, catalog: await readerService.catalog() }; }
+    catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("reader:open-chapter", async (event, order) => {
+    try { requireReaderSender(event); return { ok: true, chapter: await readerService.openChapter(order) }; }
+    catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("reader:close-chapter", (event) => { requireReaderSender(event); readerService.closeChapter(); return { ok: true }; });
+  ipcMain.handle("reader:save-progress", async (event, value) => {
+    try { requireReaderSender(event); return { ok: true, position: await readerService.saveProgress(value) }; }
+    catch (error) { return errorResult(error); }
+  });
+  ipcMain.handle("reader:get-width", (event) => { requireReaderSender(event); return readerWidth; });
+  ipcMain.handle("reader:set-width", async (event, value) => {
+    requireReaderSender(event); readerWidth = normalizeReaderWidth(value); await persistSettings(); return readerWidth;
+  });
+  ipcMain.handle("reader:set-fullscreen", (event, value) => {
+    requireReaderSender(event); mainWindow.setFullScreen(Boolean(value)); return mainWindow.isFullScreen();
+  });
+  ipcMain.handle("reader:get-fullscreen", (event) => { requireReaderSender(event); return mainWindow.isFullScreen(); });
   ipcMain.handle("pages:fetch-html", async (event, payload) => {
     try {
       if (!mainWindow || event.sender !== mainWindow.webContents) {
@@ -395,19 +445,28 @@ function createMainWindow() {
     if (/^https:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
   });
-  let closingComic = false;
+  let closingForPersistence = false;
   mainWindow.on("close", (event) => {
-    if (closingComic || !comicService.activeBook) return;
+    if (closingForPersistence) return;
     event.preventDefault();
-    closingComic = true;
-    comicService.pauseAndPersist().catch((error) => console.error("[comic-close]", error))
-      .finally(async () => {
+    closingForPersistence = true;
+    (async () => {
+      const position = await new Promise((resolve) => {
+        resolveReaderClose = resolve;
+        mainWindow.webContents.send("reader:request-close-position");
+        setTimeout(() => { if (resolveReaderClose === resolve) { resolveReaderClose = null; resolve(null); } }, 600);
+      });
+      if (position) await readerService.saveProgress(position);
+      await readerProgressStore.flush();
+      if (comicService.activeBook) {
+        await comicService.pauseAndPersist();
         const deadline = Date.now() + 5000;
         while (comicService.activeBook && Date.now() < deadline) {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
-      });
+      }
+    })().catch((error) => console.error("[app-close]", error))
+      .finally(() => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close(); });
   });
   mainWindow.on("closed", () => {
     comicService.stop();
@@ -419,11 +478,15 @@ function createMainWindow() {
 
 app.whenReady().then(async () => {
   settingsStore = createSettingsStore(app.getPath("userData"));
+  readerProgressStore = createReaderProgressStore(app.getPath("userData"));
+  readerService = new ReaderService(readerProgressStore);
+  session.defaultSession.protocol.handle("tuxia-reader", (request) => readerService.imageResponse(request.url));
   const settings = await settingsStore.read();
   currentDirectory = settings.lastDownloadDirectory;
   thumbnailSize = settings.thumbnailSize;
   scrollSettings = settings.scrollSettings;
   webpSaveMode = settings.webpSaveMode;
+  readerWidth = settings.readerWidth;
   registerIpcHandlers();
   createMainWindow();
   app.on("activate", () => {

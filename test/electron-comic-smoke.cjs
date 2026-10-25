@@ -7,6 +7,7 @@ const chapters = Array.from({ length: 10 }, (_, order) => ({ order, name: `第${
 let started = null;
 let finishResume = null;
 const handlers = {
+  "app:version": () => require("../package.json").version,
   "folders:get-current": () => ({ directory: null, available: false, nextNumber: 1 }),
   "preferences:get-thumbnail-size": () => "small",
   "preferences:get-webp-save-mode": () => "jpg",

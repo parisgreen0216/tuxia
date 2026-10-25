@@ -1,5 +1,6 @@
 import { collectImagesFromHtml } from "./collector.js";
 import { createComicUI } from "./comic-ui.js";
+import { createReaderUI } from "./reader-ui.js";
 import {
   browserBack,
   browserForward,
@@ -276,6 +277,8 @@ document.querySelector("#collectionBrowserBtn").addEventListener("click", () => 
 document.querySelector("#browserModeBtn").addEventListener("click", () => enterBrowserMode());
 document.querySelector("#browserModeHeroBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));
 createComicUI();
+createReaderUI();
+window.tuxiaDesktop.getAppVersion().then((version) => { document.querySelector("#appVersion").textContent = `v${version}`; }).catch(() => {});
 
 onBrowserState((state) => {
   browserUI.setState(state);

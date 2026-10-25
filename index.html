@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https: tuxia-reader:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
   <title>图匣 · Page Image Folders</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>" />
   <link rel="stylesheet" href="style.css" />
@@ -16,7 +16,7 @@
         <span class="logo-icon">📦</span>
         <span class="logo-text">图匣</span>
       </div>
-      <div class="header-right">网页图片整理</div>
+      <div class="header-right">图匣 <span id="appVersion">v0.7.0</span> · 网页图片整理</div>
     </header>
 
     <div class="save-bar">
@@ -55,6 +55,7 @@
         <div class="hero-tools">
           <button class="btn ghost compact" id="browserModeHeroBtn">浏览器模式</button>
           <button class="btn ghost compact" id="comicEntryBtn">漫画下载</button>
+          <button class="btn ghost compact" id="readerEntryBtn">漫画阅读</button>
         </div>
 
         <div class="collection-failure hidden" id="collectionFailure" role="alert">
@@ -87,6 +88,26 @@
         <div class="comic-actions"><button class="btn primary" id="comicStartBtn" disabled>开始下载</button><button class="btn ghost hidden" id="comicPauseBtn">暂停</button><button class="btn ghost hidden" id="comicResumeBtn">继续任务</button><button class="btn ghost hidden" id="comicVerifyBtn">复核文件</button><button class="btn ghost hidden" id="comicRetryBtn">只重试未完成</button><button class="btn ghost hidden" id="comicOpenBtn">打开保存文件夹</button></div>
         <div class="comic-progress" id="comicProgress" aria-live="polite">输入目录网址并识别章节。</div>
         <div class="comic-report hidden" id="comicReport"></div>
+      </section>
+
+      <section class="reader-catalog hidden" id="readerCatalogWorkspace" aria-label="漫画阅读目录">
+        <div class="comic-heading"><div><p class="eyebrow">COMIC READER</p><h2>漫画阅读</h2></div><button class="btn ghost compact" id="readerHomeBtn">返回图匣</button></div>
+        <div class="reader-library-row"><div><strong id="readerWorkTitle">选择本地漫画文件夹</strong><p id="readerDirectory">不读取网络，也不修改漫画文件</p></div><button class="btn ghost compact" id="readerChooseBtn">选择文件夹 / 更换文件夹</button></div>
+        <div class="reader-summary hidden" id="readerSummary"><span id="readerChapterTotal"></span><span id="readerRecent"></span><button class="btn primary compact hidden" id="readerContinueBtn">继续阅读</button></div>
+        <div class="reader-message" id="readerCatalogMessage" role="status">请选择包含章节文件夹或图片的本地目录。</div>
+        <div class="reader-chapter-list" id="readerChapterList"></div>
+      </section>
+
+      <section class="reader-page hidden" id="readerPageWorkspace" aria-label="漫画连续阅读">
+        <div class="reader-toolbar" id="readerToolbar">
+          <button class="btn ghost compact" id="readerBackBtn">返回目录</button>
+          <div class="reader-toolbar-title"><strong id="readerCurrentWork"></strong><span id="readerCurrentChapter"></span><span id="readerPageCounter"></span></div>
+          <button class="btn ghost compact" id="readerPreviousBtn">上一话</button>
+          <button class="btn ghost compact" id="readerNextBtn">下一话</button>
+          <button class="btn ghost compact" id="readerFullscreenBtn">全屏阅读</button>
+        </div>
+        <div class="reader-width-row"><label for="readerWidth">阅读宽度</label><input type="range" id="readerWidth" min="500" max="1400" step="50" value="900" /><span id="readerWidthValue">900px</span></div>
+        <div class="reader-scroll" id="readerScroll"><div class="reader-pages" id="readerPages"></div><div class="reader-end" id="readerEnd"><p>本话已结束</p><div><button class="btn ghost compact" id="readerEndPreviousBtn">上一话</button><button class="btn primary compact" id="readerEndNextBtn">下一话</button><button class="btn ghost compact" id="readerEndCatalogBtn">返回目录</button></div></div></div>
       </section>
 
       <!-- Results -->

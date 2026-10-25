@@ -4,6 +4,22 @@ const api = {
   isDesktop: true,
   platform: process.platform,
   electronVersion: process.versions.electron,
+  getAppVersion: () => ipcRenderer.invoke("app:version"),
+  chooseReaderDirectory: () => ipcRenderer.invoke("reader:choose-directory"),
+  getReaderCatalog: () => ipcRenderer.invoke("reader:get-catalog"),
+  openReaderChapter: (order) => ipcRenderer.invoke("reader:open-chapter", order),
+  closeReaderChapter: () => ipcRenderer.invoke("reader:close-chapter"),
+  saveReaderProgress: (position) => ipcRenderer.invoke("reader:save-progress", position),
+  getReaderWidth: () => ipcRenderer.invoke("reader:get-width"),
+  setReaderWidth: (width) => ipcRenderer.invoke("reader:set-width", width),
+  setReaderFullscreen: (value) => ipcRenderer.invoke("reader:set-fullscreen", value),
+  getReaderFullscreen: () => ipcRenderer.invoke("reader:get-fullscreen"),
+  onReaderClosing: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on("reader:request-close-position", listener);
+    return () => ipcRenderer.removeListener("reader:request-close-position", listener);
+  },
+  sendReaderClosingPosition: (position) => ipcRenderer.send("reader:closing-position", position),
   fetchPageHtml: (url) => ipcRenderer.invoke("pages:fetch-html", { url }),
   identifyComic: (url) => ipcRenderer.invoke("comics:identify", { url }),
   chooseComicDirectory: () => ipcRenderer.invoke("comics:choose-directory"),

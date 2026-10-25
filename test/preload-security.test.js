@@ -28,7 +28,8 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
     "onBrowserAssistState", "onBrowserFullPageCapture", "onBrowserImageContext", "onBrowserSelectionResult", "onBrowserState", "onComicProgress", "onDownloadProgress", "onImageProbeProgress",
     "openBrowserMode", "openComicOutput", "openDownloadDirectory", "platform", "probeImageCandidates",
     "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setScrollSettings", "setThumbnailSize", "setWebpSaveMode",
-    "startBrowserAutoScroll", "startBrowserSelection", "startDownload", "stopBrowserAutoScroll", "stopBrowserCapture"
+    "startBrowserAutoScroll", "startBrowserSelection", "startDownload", "stopBrowserAutoScroll", "stopBrowserCapture",
+    "getAppVersion", "chooseReaderDirectory", "getReaderCatalog", "openReaderChapter", "closeReaderChapter", "saveReaderProgress", "getReaderWidth", "setReaderWidth", "setReaderFullscreen", "getReaderFullscreen", "onReaderClosing", "sendReaderClosingPosition"
   ].sort());
   assert.equal(/require\(["']node:fs/.test(source), false);
   assert.equal("readFile" in exposed, false);
@@ -37,6 +38,8 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   assert.equal("request" in exposed, false);
   assert.match(source, /getWebpSaveMode:.*preferences:get-webp-save-mode/);
   assert.match(source, /setWebpSaveMode:.*preferences:set-webp-save-mode/);
+  assert.match(source, /openReaderChapter:.*reader:open-chapter/);
+  assert.equal("readArbitraryFile" in exposed, false);
 });
 
 test("主页面CSP禁止渲染进程绕过IPC直接发起网络连接", () => {
