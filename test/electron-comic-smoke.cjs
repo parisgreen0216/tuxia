@@ -1,5 +1,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
+const fs = require("node:fs/promises");
+const reportPath = process.argv.find((value) => value.startsWith("--report-path="))?.slice("--report-path=".length);
 const { app, BrowserWindow, ipcMain } = require("electron");
 
 const catalogUrl = "https://example.test/comic/123";
@@ -61,12 +63,17 @@ async function run() {
   assert.equal(await evaluate("document.querySelector('#comicReport').textContent.includes('章节完成 2/3')"), true);
   await evaluate("document.querySelector('#comicResumeBtn').click()");
   await waitUntil("!document.querySelector('#comicPauseBtn').classList.contains('hidden')");
+  await evaluate("document.querySelector('#homeBrandBtn').click()");
+  assert.equal(await evaluate("!document.querySelector('#comicWorkspace').classList.contains('hidden')"), true);
   window.webContents.send("comics:progress", { phase: "page", completeCount: 2, selectedCount: 3, currentChapter: { name: "第2話-章节2", successCount: 16, expectedPageCount: 20 }, pageProgress: { pageNumber: 17 } });
   await waitUntil("document.querySelector('#comicProgress').textContent.includes('16/20 页')");
   assert.equal(await evaluate("document.querySelector('#comicProgress').textContent.includes('页码 17')"), true);
   await evaluate("document.querySelector('#comicPauseBtn').click()");
   await waitUntil("document.querySelector('#comicReport').textContent.includes('章节完成 2/3')");
   assert.equal(await evaluate("document.querySelector('#comicProgress').textContent.includes('暂停')"), true);
+  await evaluate("document.querySelector('#homeBrandBtn').click()");
+  await waitUntil("!document.querySelector('#hero').classList.contains('hidden')");
+  assert.equal(await evaluate("document.querySelector('#comicWorkspace').classList.contains('hidden')"), true);
   window.setSize(1280, 800);
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
@@ -77,8 +84,9 @@ async function run() {
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(await evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"), true);
   assert.deepEqual(errors, []);
+  if (reportPath) await fs.writeFile(reportPath, JSON.stringify({ ok: true, chapters: 10, pause: true, verifyReport: true }), "utf8");
   window.destroy();
   console.log("Comic UI smoke passed: selection, chapter progress, pause, page-017 verify report, resize/maximize/restore, no renderer errors");
 }
 
-app.whenReady().then(run).then(() => app.quit()).catch((error) => { console.error(error); app.exit(1); });
+app.whenReady().then(run).then(() => app.quit()).catch(async (error) => { if (reportPath) await fs.writeFile(`${reportPath}.error`, error.stack || String(error), "utf8").catch(() => {}); console.error(error); app.exit(1); });

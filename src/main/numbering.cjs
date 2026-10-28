@@ -94,7 +94,7 @@ async function inspectDirectory(directory, fsPromises = require("node:fs/promise
 
 function createDownloadPlan(items, startNumber, options = {}) {
   formatNumber(startNumber);
-  const webpSaveMode = options.webpSaveMode === "jpg" ? "jpg" : "original";
+  const webpSaveMode = options.webpSaveMode === "original" ? "original" : "jpg";
   return [...items]
     .sort((left, right) => left.order - right.order)
     .map((item, queueIndex) => {

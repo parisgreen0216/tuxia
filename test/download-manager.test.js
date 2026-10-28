@@ -70,6 +70,7 @@ test("格式、重定向、重试和单张失败不会终止整批任务", async
   const result = await manager.start({
     directory,
     startNumber: 1,
+    webpSaveMode: "original",
     items: [
       { id: "jpeg", url: `${server.baseUrl}/jpeg`, format: "OTHER", order: 0 },
       { id: "redirect", url: `${server.baseUrl}/redirect`, format: "OTHER", order: 1 },

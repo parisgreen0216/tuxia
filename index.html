@@ -12,11 +12,11 @@
   <div class="app">
     <!-- Header -->
     <header class="header">
-      <div class="logo">
+      <button class="logo" id="homeBrandBtn" type="button" aria-label="返回图匣首页" title="返回图匣首页">
         <span class="logo-icon">📦</span>
         <span class="logo-text">图匣</span>
-      </div>
-      <div class="header-right">图匣 <span id="appVersion">v0.7.0</span> · 网页图片整理</div>
+      </button>
+    <div class="header-right">图匣 <span id="appVersion">v0.8.0</span> · 网页图片整理</div>
     </header>
 
     <div class="save-bar">
@@ -42,6 +42,7 @@
             autocomplete="off"
             spellcheck="false"
           />
+          <button id="pasteUrlBtn" class="btn ghost paste-url-btn" type="button" title="粘贴剪贴板中的网址">粘贴</button>
           <button id="startBtn" class="btn primary">
             <span class="btn-icon">📥</span>
             开始收图
@@ -49,10 +50,11 @@
         </div>
 
         <p class="hint">
-          部分网站用脚本加载图片，只能收到写在页面里的图。
+          自动识别正文图片和同一套图的分页；无法确定时仍可手动筛选。
         </p>
 
         <div class="hero-tools">
+          <button class="btn ghost compact" id="plainModeHeroBtn">普通抓取</button>
           <button class="btn ghost compact" id="browserModeHeroBtn">浏览器模式</button>
           <button class="btn ghost compact" id="comicEntryBtn">漫画下载</button>
           <button class="btn ghost compact" id="readerEntryBtn">漫画阅读</button>
@@ -118,6 +120,7 @@
             <p id="statsText">共 0 张图片</p>
           </div>
           <div class="results-actions">
+            <button id="plainModeResultsBtn" class="btn ghost">普通抓取</button>
             <button id="browserModeBtn" class="btn ghost">浏览器模式</button>
             <button id="backBtn" class="btn ghost">← 返回</button>
             <button id="downloadBtn" class="btn primary" disabled>
@@ -125,6 +128,12 @@
               下载到文件夹
             </button>
           </div>
+        </div>
+
+        <div class="gallery-summary hidden" id="gallerySummary" role="status">
+          <strong id="gallerySummaryText"></strong>
+          <span id="galleryCandidates"></span>
+          <span id="galleryWarnings"></span>
         </div>
 
         <!-- Filters -->

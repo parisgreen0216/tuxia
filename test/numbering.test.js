@@ -40,7 +40,7 @@ test("手动起始编号按队列 order 生效而非输入数组顺序", () => {
     { id: "b", url: "https://x/b.webp", format: "WEBP", order: 1 }
   ], 150);
   assert.deepEqual(plan.map((item) => [item.id, item.filename]), [
-    ["a", "150.jpg"], ["b", "151.webp"], ["c", "152.png"]
+    ["a", "150.jpg"], ["b", "151.jpg"], ["c", "152.png"]
   ]);
 });
 
@@ -66,4 +66,12 @@ test("WEBP转JPG计划使用最终JPG扩展名且保持顺序和手动起始编�
   const plan = createDownloadPlan(items, 37, { webpSaveMode: "jpg" });
   assert.deepEqual(plan.map((item) => [item.id, item.filename]), [["webp", "037.jpg"], ["png", "038.png"]]);
   assert.deepEqual(findFilenameConflicts(plan, ["037.jpg"]), ["037.jpg"]);
+});
+
+test("未指定WEBP保存方式时按最终JPG文件名预检冲突", () => {
+  const items = [{ id: "webp", url: "https://x/a.webp", format: "WEBP", order: 0 }];
+  const plan = createDownloadPlan(items, 1);
+  assert.equal(plan[0].filename, "001.jpg");
+  assert.deepEqual(findFilenameConflicts(plan, ["001.jpg"]), ["001.jpg"]);
+  assert.equal(createDownloadPlan(items, 1, { webpSaveMode: "original" })[0].filename, "001.webp");
 });

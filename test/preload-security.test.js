@@ -29,7 +29,7 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
     "openBrowserMode", "openComicOutput", "openDownloadDirectory", "platform", "probeImageCandidates",
     "resolveDownloadFailures", "retryDownloadFailures", "setBrowserBounds", "setScrollSettings", "setThumbnailSize", "setWebpSaveMode",
     "startBrowserAutoScroll", "startBrowserSelection", "startDownload", "stopBrowserAutoScroll", "stopBrowserCapture",
-    "getAppVersion", "chooseReaderDirectory", "getReaderCatalog", "openReaderChapter", "closeReaderChapter", "saveReaderProgress", "getReaderWidth", "setReaderWidth", "setReaderFullscreen", "getReaderFullscreen", "onReaderClosing", "sendReaderClosingPosition"
+    "getAppVersion", "pasteIntoFocusedInput", "chooseReaderDirectory", "getReaderCatalog", "openReaderChapter", "closeReaderChapter", "saveReaderProgress", "getReaderWidth", "setReaderWidth", "setReaderFullscreen", "getReaderFullscreen", "onReaderClosing", "sendReaderClosingPosition"
   ].sort());
   assert.equal(/require\(["']node:fs/.test(source), false);
   assert.equal("readFile" in exposed, false);
@@ -39,7 +39,13 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   assert.match(source, /getWebpSaveMode:.*preferences:get-webp-save-mode/);
   assert.match(source, /setWebpSaveMode:.*preferences:set-webp-save-mode/);
   assert.match(source, /openReaderChapter:.*reader:open-chapter/);
+  assert.match(source, /pasteIntoFocusedInput:.*editing:paste/);
   assert.equal("readArbitraryFile" in exposed, false);
+});
+
+test("粘贴IPC只触发主窗口原生粘贴，不读取或返回任意剪贴板内容", () => {
+  const main = fs.readFileSync(new URL("../src/main/main.cjs", import.meta.url), "utf8");
+  assert.match(main, /ipcMain\.handle\("editing:paste", \(event\) => \{\s*requireReaderSender\(event\);\s*mainWindow\.webContents\.paste\(\);/);
 });
 
 test("主页面CSP禁止渲染进程绕过IPC直接发起网络连接", () => {

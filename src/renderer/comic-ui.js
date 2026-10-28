@@ -84,11 +84,12 @@ export function createComicUI() {
     el("comicWorkspace").classList.remove("hidden");
     if (!el("comicUrl").value) el("comicUrl").value = el("urlInput").value;
   });
-  el("comicReturnBtn").addEventListener("click", () => {
+  const goHome = () => {
     if (running) return;
     el("comicWorkspace").classList.add("hidden");
     el("hero").classList.remove("hidden");
-  });
+  };
+  el("comicReturnBtn").addEventListener("click", goHome);
   el("comicIdentifyBtn").addEventListener("click", async () => {
     message("正在读取漫画章节目录…");
     try {
@@ -166,4 +167,5 @@ export function createComicUI() {
     message(`${progress.phase} · 章节 ${progress.completeCount}/${progress.selectedCount}${chapter ? ` · ${chapter.name} ${chapter.successCount}/${chapter.expectedPageCount ?? chapter.discoveredPageCount} 页` : ""}${page?.pageNumber ? ` · 页码 ${page.pageNumber}` : ""}`);
   });
   updateControls();
+  return { goHome, isRunning: () => running };
 }

@@ -9,6 +9,7 @@ const SOURCE_PRIORITY = Object.freeze({
   srcset: 45,
   "data-srcset": 44,
   "data-original": 35,
+  "data-full": 36,
   "data-lazy-src": 30,
   "data-src": 25,
   src: 20,

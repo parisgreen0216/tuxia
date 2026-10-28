@@ -3,6 +3,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const sharp = require("sharp");
+const reportPath = process.argv.find((value) => value.startsWith("--report-path="))?.slice("--report-path=".length);
 const { app, BrowserWindow, ipcMain, protocol, session } = require("electron");
 const { ReaderService } = require("../src/main/reader-service.cjs");
 const { createReaderProgressStore } = require("../src/main/reader-progress.cjs");
@@ -16,7 +17,8 @@ async function waitUntil(window, condition) {
     if (await window.webContents.executeJavaScript(condition)) return;
     await delay(50);
   }
-  throw new Error(`阅读界面未达到预期：${condition}`);
+  const state = await window.webContents.executeJavaScript(`({image:document.querySelector('.reader-page-item img')?.getAttribute('src'),naturalWidth:document.querySelector('.reader-page-item img')?.naturalWidth,complete:document.querySelector('.reader-page-item img')?.complete,error:document.querySelector('.reader-page-error')?.textContent})`);
+  throw new Error(`阅读界面未达到预期：${condition}；${JSON.stringify(state)}`);
 }
 
 async function main() {
@@ -63,7 +65,7 @@ async function main() {
     window.webContents.on("console-message", (_event, level, message) => { if (level >= 3) errors.push(message); });
     await window.loadFile(path.join(__dirname, "../index.html"));
     const evaluate = (script) => window.webContents.executeJavaScript(script);
-    await waitUntil(window, "document.querySelector('#appVersion').textContent === 'v0.7.0'");
+    await waitUntil(window, `document.querySelector('#appVersion').textContent === 'v${require("../package.json").version}'`);
     await evaluate("document.querySelector('#readerEntryBtn').click()");
     await evaluate("document.querySelector('#readerChooseBtn').click()");
     await waitUntil(window, "document.querySelectorAll('.reader-chapter-row').length === 3");
@@ -97,7 +99,14 @@ async function main() {
     const closingPosition = new Promise((resolve) => ipcMain.once("reader:closing-position", (_event, value) => resolve(value)));
     window.webContents.send("reader:request-close-position");
     assert.equal((await Promise.race([closingPosition, delay(2000).then(() => { throw new Error("关闭前阅读进度未上报"); })])).chapter, 1);
+    await evaluate("document.querySelector('#homeBrandBtn').click()");
+    await waitUntil(window, "!document.querySelector('#hero').classList.contains('hidden') && document.querySelector('#readerPageWorkspace').classList.contains('hidden')");
+    assert.equal((await service.catalog()).progress.recent.chapter, 1);
+    await evaluate("document.querySelector('#readerEntryBtn').click()");
+    await waitUntil(window, "!document.querySelector('#readerCatalogWorkspace').classList.contains('hidden')");
+    assert.match(await evaluate("document.querySelector('#readerRecent').textContent"), /第10話/);
     assert.equal(errors.length, 0, errors.join("\n"));
+    if (reportPath) await fs.writeFile(reportPath, JSON.stringify({ ok: true, chapters: 3, renderedPages: 3, fullscreen: true }), "utf8");
     process.stderr.write("Reader Electron smoke passed: directory, natural order, actual image render, width, read-state, continue, fullscreen/Esc\n");
   } finally {
     window?.destroy();
@@ -105,4 +114,4 @@ async function main() {
   }
 }
 
-app.whenReady().then(main).then(() => { clearInterval(keepAlive); app.quit(); }).catch((error) => { clearInterval(keepAlive); console.error(error); app.exit(1); });
+app.whenReady().then(main).then(() => { clearInterval(keepAlive); app.quit(); }).catch(async (error) => { if (reportPath) await fs.writeFile(`${reportPath}.error`, error.stack || String(error), "utf8").catch(() => {}); clearInterval(keepAlive); console.error(error); app.exit(1); });

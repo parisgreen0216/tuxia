@@ -5,6 +5,7 @@ const api = {
   platform: process.platform,
   electronVersion: process.versions.electron,
   getAppVersion: () => ipcRenderer.invoke("app:version"),
+  pasteIntoFocusedInput: () => ipcRenderer.invoke("editing:paste"),
   chooseReaderDirectory: () => ipcRenderer.invoke("reader:choose-directory"),
   getReaderCatalog: () => ipcRenderer.invoke("reader:get-catalog"),
   openReaderChapter: (order) => ipcRenderer.invoke("reader:open-chapter", order),

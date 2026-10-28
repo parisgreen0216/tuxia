@@ -15,7 +15,7 @@ export function isConfirmedImageLink(value, baseUrl) {
   }
 }
 
-function imageCandidates(img, baseUrl) {
+export function imageCandidates(img, baseUrl) {
   const candidates = [];
   const declaredWidth = numericAttribute(img, "width");
   const declaredHeight = numericAttribute(img, "height");
@@ -51,6 +51,7 @@ function imageCandidates(img, baseUrl) {
   addDirect("data-src");
   addSrcset("data-srcset");
   addDirect("data-original");
+  addDirect("data-full");
   addDirect("data-lazy-src");
   addSrcset("data-lazy-srcset", "data-srcset");
 
@@ -66,20 +67,20 @@ function imageCandidates(img, baseUrl) {
   return deduplicateCandidates(candidates);
 }
 
-export function collectImageGroupsFromDocument(doc, baseUrl) {
+export function collectImageGroupsFromDocument(doc, baseUrl, options = {}) {
   const groups = [];
   let rawDiscoveredCount = 0;
 
-  const addGroup = (candidates, alt = "") => {
+  const addGroup = (candidates, alt = "", kind = "other") => {
     const validCandidates = deduplicateCandidates(candidates);
     rawDiscoveredCount += candidates.filter(Boolean).length;
     if (!validCandidates.length) return;
 
-    groups.push({ candidates: validCandidates, alt });
+    groups.push({ candidates: validCandidates, alt, kind });
   };
 
   doc.querySelectorAll("img").forEach((img) => {
-    addGroup(imageCandidates(img, baseUrl), img.getAttribute("alt") || "");
+    addGroup(imageCandidates(img, baseUrl), img.getAttribute("alt") || "", "img");
   });
 
   doc.querySelectorAll("meta[property='og:image'], meta[name='twitter:image'], meta[property='twitter:image']").forEach((meta) => {
@@ -97,17 +98,17 @@ export function collectImageGroupsFromDocument(doc, baseUrl) {
 
   const groupedEntries = groups.map((group, order) => {
     const best = group.candidates[0];
-    return resolveEntryCandidates(createImageEntry({
+    return { kind: group.kind, entry: resolveEntryCandidates(createImageEntry({
       url: best.url,
       alt: group.alt,
       order,
       sourcePage: baseUrl,
       candidates: group.candidates
-    }));
+    })) };
   });
   const images = [];
-  for (const entry of groupedEntries) {
-    const duplicate = images.find((item) => (
+  for (const { entry, kind } of groupedEntries) {
+    const duplicate = options.preserveImagePositions && kind === "img" ? null : images.find((item) => (
       item.url === entry.url
       || (entry.candidates.length === 1 && item.candidates.some((candidate) => candidate.url === entry.url))
     ));

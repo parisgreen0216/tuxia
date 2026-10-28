@@ -48,6 +48,21 @@ function brushAcross(document, window, ids, repeatId = null) {
   if (repeatId) document.querySelector(`.card[data-id="${repeatId}"]`).dispatchEvent(mouseEvent(window, "mouseover"));
 }
 
+test("套图摘要显示分页与候选实测状态，后台探测只更新文本不重建卡片", () => {
+  const { document, queue, ui } = createHarness();
+  const first = queue.getById("a");
+  first.candidates.push({ ...first.candidates[0], url: "https://example.com/a-full.jpg", sourceType: "data-full", probeStatus: "pending" });
+  const card = document.querySelector('.card[data-id="a"]');
+  ui.setGallerySummary({ complete: true, confidence: "high", pages: [{ number: 1 }], expectedPageCount: 1, images: queue.getAll(), warnings: [], failures: [] });
+  assert.match(document.querySelector("#gallerySummaryText").textContent, /1\/1 页 · 3 张图片/);
+  assert.match(document.querySelector("#galleryCandidates").textContent, /1 张可比较/);
+  queue.applyProbeResult({ ok: true, url: first.candidates[0].url, width: 600, height: 400, format: "jpeg" });
+  queue.applyProbeResult({ ok: true, url: first.candidates[1].url, width: 2400, height: 1600, format: "jpeg" });
+  ui.refreshGalleryCandidateSummary();
+  assert.match(document.querySelector("#galleryCandidates").textContent, /1 张已验证选用较大版本/);
+  assert.equal(document.querySelector('.card[data-id="a"]'), card);
+});
+
 test("checkbox视觉尺寸为17px且实际命中区域为30px", () => {
   const css = fs.readFileSync(new URL("../style.css", import.meta.url), "utf8");
   const { document } = createHarness();

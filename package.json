@@ -1,6 +1,6 @@
 {
   "name": "tuxia",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "图匣：网页图片采集、筛选与下载的 Windows 桌面工具",
   "main": "src/main/main.cjs",
@@ -9,6 +9,7 @@
     "start": "electron .",
     "test": "node test/run-tests.cjs",
     "test:electron": "electron test/electron-browser-smoke.cjs",
+    "test:gallery:electron": "electron test/electron-gallery-smoke.cjs",
     "test:public": "node test/manual-public-smoke.cjs"
   },
   "engines": {

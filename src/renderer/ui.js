@@ -51,6 +51,7 @@ export function createUI(queue) {
     hero: $("#hero"), results: $("#results"), loading: $("#loading"), url: $("#urlInput"),
     start: $("#startBtn"), back: $("#backBtn"), download: $("#downloadBtn"), grid: $("#imageGrid"),
     title: $("#pageTitle"), stats: $("#statsText"), hint: $("#loadingHint"), chips: $("#formatChips"),
+    gallerySummary: $("#gallerySummary"), gallerySummaryText: $("#gallerySummaryText"), galleryCandidates: $("#galleryCandidates"), galleryWarnings: $("#galleryWarnings"),
     thumbnailSizes: $("#thumbnailSizes"), webpSaveModes: $("#webpSaveModes"), chooseDirectory: $("#chooseDirectoryBtn"), saveDirectory: $("#saveDirectory"),
     confirmDirectory: $("#confirmDirectory"), selectedCount: $("#selectedCount"), automaticStart: $("#automaticStart"),
     startNumber: $("#startNumber"), progress: $("#downloadProgress"), progressText: $("#progressText"),
@@ -298,6 +299,28 @@ export function createUI(queue) {
 
   function showHero() { elements.results.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.hero.classList.remove("hidden"); }
   function showLoading() { elements.hero.classList.add("hidden"); elements.results.classList.add("hidden"); elements.loading.classList.remove("hidden"); elements.hint.textContent = "正在读取网页内容"; }
+  function setGallerySummary(result) {
+    elements.gallerySummary.classList.toggle("hidden", !result);
+    if (!result) return;
+    const pageCount = result.pages?.length ?? 1;
+    const expected = result.expectedPageCount ?? pageCount;
+    elements.gallerySummaryText.textContent = `${result.complete ? "已识别" : "部分识别"}：${pageCount}/${expected} 页 · ${result.images.length} 张图片${result.declaredImages ? ` · 网页标称 ${result.declaredImages} 张` : ""} · 正文判断${result.confidence === "high" ? "较可靠" : "需核对"}`;
+    refreshGalleryCandidateSummary();
+    const notes = [...(result.warnings || []), ...(result.failures || []).map((item) => `第 ${item.number} 页失败：${item.error}`)];
+    elements.galleryWarnings.textContent = notes.join("；");
+  }
+  function refreshGalleryCandidateSummary() {
+    if (elements.gallerySummary.classList.contains("hidden")) return;
+    const entries = queue.getAll();
+    const comparable = entries.filter((item) => item.candidates.length > 1).length;
+    const verifiedLarger = entries.filter((item) => {
+      const measured = item.candidates.filter((candidate) => candidate.probeStatus === "resolved" && candidate.actualWidth && candidate.actualHeight);
+      return measured.length > 1 && measured.some((candidate) => candidate.url === item.url)
+        && measured.some((candidate) => candidate.url !== item.url && candidate.actualWidth * candidate.actualHeight < item.width * item.height);
+    }).length;
+    const pending = entries.reduce((sum, item) => sum + item.candidates.filter((candidate) => ["pending", "probing"].includes(candidate.probeStatus)).length, 0);
+    elements.galleryCandidates.textContent = `较大图片候选：${comparable} 张可比较，${verifiedLarger} 张已验证选用较大版本${pending ? `，${pending} 个地址待探测` : ""}。未发现更大候选不代表已取得最高分辨率原件。`;
+  }
   function showResults() { elements.hero.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.results.classList.remove("hidden"); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function showCollectionFailure(message) { elements.collectionFailureMessage.textContent = message; elements.collectionFailure.classList.remove("hidden"); }
   function hideCollectionFailure() { elements.collectionFailure.classList.add("hidden"); }
@@ -306,7 +329,7 @@ export function createUI(queue) {
     handlers = nextHandlers;
     elements.start.addEventListener("click", () => handlers.onStart(elements.url.value));
     elements.url.addEventListener("keydown", (event) => { if (event.key === "Enter") handlers.onStart(elements.url.value); });
-    elements.back.addEventListener("click", showHero);
+    elements.back.addEventListener("click", () => handlers.onHome?.() ?? showHero());
     elements.download.addEventListener("click", () => handlers.onDownload(queue.getSelected(), Number(elements.startNumber.value)));
     elements.startNumber.addEventListener("input", () => { startNumberDirty = true; });
     elements.chooseDirectory.addEventListener("click", () => handlers.onChooseDirectory());
@@ -425,10 +448,10 @@ export function createUI(queue) {
 
   return {
     bind, render, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults, showProgress, showComplete,
-    showCollectionFailure, hideCollectionFailure,
+    showCollectionFailure, hideCollectionFailure, setGallerySummary, refreshGalleryCandidateSummary, setLoadingHint: (value) => { elements.hint.textContent = value; },
     updateDownloadSummary, updateImageCard, setProbeProgress, setThumbnailSize: (value) => applyThumbnailSize(value, false),
     setWebpSaveMode: applyWebpSaveMode, getWebpSaveMode: () => webpSaveMode,
-    getThumbnailSize: () => thumbnailSize, getDirectoryInfo: () => directoryInfo,
+    getThumbnailSize: () => thumbnailSize, getDirectoryInfo: () => directoryInfo, isBusy: () => busy,
     setTitle: (title) => { elements.title.textContent = title; }, showError: (message) => window.alert(message),
     confirm: (message) => window.confirm(message)
   };

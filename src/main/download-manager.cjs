@@ -121,14 +121,14 @@ class DownloadManager {
     }
   }
 
-  async start({ directory, startNumber, items, webpSaveMode = "original" }) {
+  async start({ directory, startNumber, items, webpSaveMode = "jpg" }) {
     if (this.active) throw new DownloadError("已有下载正在进行", "download-active");
     if (!directory || !Array.isArray(items) || items.length === 0) {
       throw new DownloadError("缺少保存目录或待下载图片", "invalid-request");
     }
     this.active = true;
     try {
-      const normalizedWebpSaveMode = webpSaveMode === "jpg" ? "jpg" : "original";
+      const normalizedWebpSaveMode = webpSaveMode === "original" ? "original" : "jpg";
       const plan = createDownloadPlan(items, startNumber, { webpSaveMode: normalizedWebpSaveMode });
       await this.assertNoKnownConflicts(directory, plan);
       const job = {

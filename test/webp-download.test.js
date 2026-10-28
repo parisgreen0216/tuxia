@@ -90,6 +90,26 @@ test("WebP保持原格式，WebP转JPG且JPG/PNG不受影响", async (context) =
   assert.deepEqual([metadata.format, metadata.width, metadata.height], ["jpeg", 8, 6]);
 });
 
+test("定向调用未传保存方式时默认将静态WebP转为JPG，显式原格式仍保留WebP", async (context) => {
+  const data = await fixtures();
+  const server = await serve({ webp: { type: "image/webp", body: data.webp } });
+  const jpgDirectory = await temporaryDirectory();
+  const originalDirectory = await temporaryDirectory();
+  context.after(async () => {
+    await server.close();
+    await fs.rm(jpgDirectory, { recursive: true, force: true });
+    await fs.rm(originalDirectory, { recursive: true, force: true });
+  });
+  const items = [{ id: "webp", url: `${server.baseUrl}/webp`, format: "WEBP", order: 0 }];
+  const manager = new DownloadManager({ maxAttempts: 1 });
+  const jpg = await manager.start({ directory: jpgDirectory, startNumber: 1, items });
+  assert.equal(jpg.entries[0].filename, "001.jpg");
+  assert.equal((await sharp(path.join(jpgDirectory, "001.jpg")).metadata()).format, "jpeg");
+  const original = await manager.start({ directory: originalDirectory, startNumber: 1, items, webpSaveMode: "original" });
+  assert.equal(original.entries[0].filename, "001.webp");
+  assert.deepEqual(await fs.readFile(path.join(originalDirectory, "001.webp")), data.webp);
+});
+
 test("透明WebP转JPG后铺白色背景", async (context) => {
   const data = await fixtures();
   const server = await serve({ transparent: { type: "image/webp", body: data.transparentWebp } });

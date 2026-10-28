@@ -183,6 +183,17 @@ export function createReaderUI() {
     setScreen("catalog");
     window.scrollTo(0, 0);
   };
+  const goHome = async () => {
+    if (opening) return false;
+    if (chapter) await releasePages();
+    if (await api.getReaderFullscreen()) {
+      await api.setReaderFullscreen(false);
+      el("readerFullscreenBtn").textContent = "全屏阅读";
+    }
+    setScreen("home");
+    window.scrollTo(0, 0);
+    return true;
+  };
   const changeChapter = (direction) => {
     const next = chapter?.order + direction;
     if (Number.isInteger(next) && catalog?.chapters[next]) void openChapter(next);
@@ -193,7 +204,7 @@ export function createReaderUI() {
     try { const width = await api.getReaderWidth(); el("readerWidth").value = String(width); applyWidth(width); }
     catch { applyWidth(900); }
   });
-  el("readerHomeBtn").addEventListener("click", () => { setScreen("home"); window.scrollTo(0, 0); });
+  el("readerHomeBtn").addEventListener("click", goHome);
   el("readerChooseBtn").addEventListener("click", async () => {
     message("正在读取本地章节目录…");
     try {
@@ -237,5 +248,5 @@ export function createReaderUI() {
     clearTimeout(widthTimer);
     widthTimer = setTimeout(() => api.setReaderWidth(Number(event.target.value)), 350);
   });
-  return { openChapter, returnCatalog };
+  return { openChapter, returnCatalog, goHome };
 }

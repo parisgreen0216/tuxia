@@ -1,9 +1,10 @@
 const path = require("node:path");
 const { version: productVersion } = require("../../package.json");
-const { app, BrowserWindow, dialog, ipcMain, protocol, session, shell, WebContentsView } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session, shell, WebContentsView } = require("electron");
 const { BrowserModeController } = require("./browser-mode.cjs");
 const { ComicBookService } = require("./comic-book-service.cjs");
 const { DownloadManager } = require("./download-manager.cjs");
+const { editMenuTemplate } = require("./edit-menu.cjs");
 const { ImageProbeService } = require("./image-probe.cjs");
 const { inspectDirectory } = require("./numbering.cjs");
 const { PageFetcher } = require("./page-fetcher.cjs");
@@ -171,6 +172,10 @@ function registerIpcHandlers() {
     if (!mainWindow || event.sender !== mainWindow.webContents) throw Object.assign(new Error("阅读请求来源无效"), { code: "forbidden" });
   };
   ipcMain.handle("app:version", (event) => { requireReaderSender(event); return productVersion; });
+  ipcMain.handle("editing:paste", (event) => {
+    requireReaderSender(event);
+    mainWindow.webContents.paste();
+  });
   ipcMain.handle("reader:choose-directory", async (event) => {
     try {
       requireReaderSender(event);
@@ -441,6 +446,13 @@ function createMainWindow() {
     }
   });
   mainWindow.loadFile(path.join(__dirname, "..", "..", "index.html"));
+  mainWindow.webContents.on("context-menu", async (_event, params) => {
+    if (!params.isEditable) return;
+    const hasText = Boolean(await clipboard.readText().catch(() => ""));
+    if (mainWindow.isDestroyed()) return;
+    const template = editMenuTemplate(params, hasText);
+    if (template) Menu.buildFromTemplate(template).popup({ window: mainWindow });
+  });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
