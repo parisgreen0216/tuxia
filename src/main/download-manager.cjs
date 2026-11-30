@@ -204,6 +204,7 @@ class DownloadManager {
         entry.errorCode = error?.code || null;
         entry.retryAfterMs = error?.retryAfterMs ?? null;
         if (this.stopOnRateLimit && error?.code === "rate-limited") break;
+        if (error?.code === "browser-verification") break;
         if (error?.code === "filename-conflict") break;
         if (attempt < this.maxAttempts) {
           await new Promise((resolve) => setTimeout(resolve, attempt * 250));

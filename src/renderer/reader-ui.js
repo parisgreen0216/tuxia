@@ -6,6 +6,7 @@ export function createReaderUI({ onInspect = () => {} } = {}) {
   let chapter = null;
   let observer = null;
   let saveTimer = null;
+  let closing = false;
   let scrollFrame = null;
   let widthTimer = null;
   let widthFrame = null;
@@ -45,6 +46,7 @@ export function createReaderUI({ onInspect = () => {} } = {}) {
   const save = async () => {
     clearTimeout(saveTimer);
     saveTimer = null;
+    if (closing) return;
     const current = position();
     if (!current) return;
     try {
@@ -56,7 +58,7 @@ export function createReaderUI({ onInspect = () => {} } = {}) {
       }
     } catch (error) { console.error("[reader-progress]", error); }
   };
-  const scheduleSave = () => { clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
+  const scheduleSave = () => { if (closing) return; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
   const onScroll = () => {
     if (!chapter || el("readerPageWorkspace").classList.contains("hidden")) return;
     if (scrollFrame) return;
@@ -70,9 +72,16 @@ export function createReaderUI({ onInspect = () => {} } = {}) {
   };
   window.addEventListener("scroll", onScroll, { passive: true });
   window.addEventListener("beforeunload", () => {
-    if (chapter) { clearTimeout(saveTimer); void save(); }
+    if (chapter && !closing) { clearTimeout(saveTimer); void save(); }
   });
-  api.onReaderClosing(() => api.sendReaderClosingPosition(inspectorPosition ?? position()));
+  api.onReaderClosing(() => {
+    // Main owns the final durable write. beforeunload must not enqueue another
+    // write after the main process has flushed its persistence queue.
+    closing = true;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    api.sendReaderClosingPosition(inspectorPosition ?? position());
+  });
 
   const releasePages = async () => {
     clearTimeout(saveTimer);

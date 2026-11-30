@@ -7,6 +7,8 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, session,
 // Keep the packaged app's userData directory identical to the existing development app.
 app.setName("tuxia");
 const { BrowserModeController } = require("./browser-mode.cjs");
+const { BrowserSessionNetwork,sessionError,retryDelay } = require('./browser-session-network.cjs');
+const { BrowserPreview } = require('./browser-preview.cjs');
 const { ComicBookService } = require("./comic-book-service.cjs");
 const { ComicInspector } = require("./comic-inspector.cjs");
 const { ChapterVariants } = require("./chapter-variants.cjs");
@@ -26,7 +28,8 @@ const { createSettingsStore, normalizeScrollSettings, normalizeThumbnailSize, no
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "tuxia-reader", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
-  { scheme: "tuxia-inspector", privileges: { standard: true, secure: true, supportFetchAPI: true } }
+  { scheme: "tuxia-inspector", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  { scheme: "tuxia-preview", privileges: { standard: true, secure: true, supportFetchAPI: true } }
 ]);
 
 let mainWindow = null;
@@ -90,15 +93,16 @@ const downloadManager = new DownloadManager({
 });
 
 const galleryTaskService = new GalleryTaskService({
-  managerFactory: (onProgress, galleryUrl, resolveCached) => new DownloadManager({
+  networkFor: source=>browserSessionNetwork.forSource(source),
+  managerFactory: (onProgress, galleryUrl, resolveCached, network) => new DownloadManager({
     concurrency: 1, maxAttempts: 3, stopOnRateLimit: true, onProgress, detectActualExtension: galleryActualExtension,
     resolveCached,
-    fetchImpl: gallery8sePageUrl(galleryUrl)
+    fetchImpl: network?.type==='browser-session' ? browserSessionNetwork.fetchFor(network,galleryUrl) : gallery8sePageUrl(galleryUrl)
       ? (url, options) => create8seFetch(session.fromPartition("persist:tuxia-browser"))(url, options)
       : globalThis.fetch
   }),
-  cacheContext: async galleryUrl => {
-    if (!gallery8sePageUrl(galleryUrl)) return 'node-global-fetch-v1';
+  cacheContext: async (galleryUrl,network) => {
+    if (network?.type!=='browser-session'&&!gallery8sePageUrl(galleryUrl)) return 'node-global-fetch-v1';
     const browserSession = session.fromPartition('persist:tuxia-browser');
     return sessionCacheContext(browserSession,galleryUrl);
   },
@@ -106,8 +110,55 @@ const galleryTaskService = new GalleryTaskService({
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("downloads:progress", progress);
 } });
 
+const browserSessionNetwork=new BrowserSessionNetwork({
+  getSession:()=>session.fromPartition('persist:tuxia-browser'),
+  rateLimits:()=>galleryTaskService.rateLimits(),setRateLimit:(host,until)=>galleryTaskService.setRateLimit(host,until)
+});
+const browserPreview=new BrowserPreview({network:browserSessionNetwork,gallery:galleryTaskService,
+  notify:state=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:preview-state',state);}});
+let browserReadChain=Promise.resolve();
+async function browserSnapshot(expectedOrigin=null) {
+  const page=await browserController.snapshot();
+  if(expectedOrigin&&new URL(page.finalUrl).origin!==expectedOrigin)throw sessionError('网页跳转到验证或其他站点，请在浏览器核对后重试');
+  if(/<title>\s*(?:Just a moment|Attention Required|Age Verification|年龄验证)/i.test(page.html)||/id=["']challenge-form["']/i.test(page.html))throw sessionError('网站仍在显示验证页面，请手动完成验证后再识别');
+  await browserSessionNetwork.authorize(page.finalUrl);
+  return page;
+}
+async function readBrowserPage(value) {
+  const url=await browserSessionNetwork.validateUrl(value),context=browserSessionNetwork.forSource(url.href);
+  if(!context)throw new Error('请先在内置浏览器打开并确认同一网站');
+  await browserSessionNetwork.waitAllowed(url.href);
+  const contents=browserController.view?.webContents;
+  if(!contents||contents.isDestroyed())throw new Error('浏览器已经关闭，请重新打开后识别分页');
+  browserSessionNetwork.strictContents.add(contents.id);
+  try {
+    await browserSnapshot(context.sourceOrigin);
+    if(contents.getURL()!==url.href&&!await browserController.followLink(url.href))await browserController.navigate(url.href);
+    if(contents.isLoadingMainFrame())await new Promise((resolve,reject)=>{
+      const done=()=>{clearTimeout(timer);contents.removeListener('destroyed',gone);resolve();};
+      const gone=()=>{clearTimeout(timer);contents.removeListener('did-stop-loading',done);reject(new Error('浏览器已关闭'));};
+      const timer=setTimeout(()=>{contents.removeListener('did-stop-loading',done);contents.removeListener('destroyed',gone);reject(new Error('分页加载超时，请在浏览器检查'));},25000);
+      contents.once('did-stop-loading',done);contents.once('destroyed',gone);
+    });
+    const page=await browserSnapshot(context.sourceOrigin);
+    return page;
+  } finally {browserSessionNetwork.strictContents.delete(contents.id);}
+}
+
 const imageProbeService = new ImageProbeService({
   concurrency: 6,
+  probeImpl:async(url,options)=>{
+    const source=options.headers?.Referer,context=browserSessionNetwork.forSource(source);
+    if(!context)return require('probe-image-size')(url,options);
+    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),options.timeout);
+    let stream;
+    try {
+      const response=await browserSessionNetwork.fetchFor(context,source)(url,{headers:options.headers,signal:controller.signal});
+      if(!response.ok)throw Object.assign(new Error(`图片尺寸请求返回HTTP ${response.status}`),{code:response.status===429?'rate-limited':'http-error'});
+      stream=require('node:stream').Readable.fromWeb(response.body);
+      return await require('probe-image-size')(stream);
+    } finally {clearTimeout(timer);stream?.destroy();controller.abort();}
+  },
   onProgress: (progress) => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send("images:probe-progress", progress);
@@ -635,7 +686,17 @@ function registerIpcHandlers() {
   ipcMain.handle("browser:cancel-selection", browserAction(() => browserController.cancelSelection()));
   ipcMain.handle("browser:start-auto-scroll", browserAction(() => browserController.startAutoScroll(scrollSettings)));
   ipcMain.handle("browser:stop-auto-scroll", browserAction(() => browserController.stopAutoScroll()));
-  ipcMain.handle("browser:close", browserAction(() => browserController.close()));
+  ipcMain.handle("browser:close", browserAction(async () => {await browserController.browserSession?.cookies.flushStore();return browserController.close();}));
+  ipcMain.handle('browser:snapshot',browserAction(()=>browserSnapshot()));
+  ipcMain.handle('browser:read-page',browserAction(payload=>{
+    const result=browserReadChain.then(()=>readBrowserPage(payload?.url));browserReadChain=result.catch(()=>{});return result;
+  }));
+  ipcMain.handle('browser:preview-register',async(event,payload)=>{
+    try{requireReaderSender(event);const items=Array.isArray(payload?.items)&&payload.items.length?sanitizeItems(payload.items):[];
+      if(!items.length){await browserPreview.clear();return {ok:true,browserSession:false,sources:[]};}
+      return {ok:true,...await browserPreview.register(sanitizeSourcePage(payload.galleryUrl),items)};
+    }catch(error){return errorResult(error);}
+  });
 
   ipcMain.handle("images:probe", async (_event, payload) => {
     try {
@@ -688,15 +749,15 @@ function registerIpcHandlers() {
       if (!currentDirectory) throw new Error("请先选择保存目录");
       const inspection = await describeDirectory(currentDirectory);
       if (!inspection.available) throw new Error("保存目录当前不可用");
-      return await galleryTaskService.start({ directory: currentDirectory,
+      await browserPreview.pause();try{return await galleryTaskService.start({ directory: currentDirectory,
         galleryUrl: String(payload?.galleryUrl || ""), title: String(payload?.title || ""),
-        startNumber: Number(payload?.startNumber), items: sanitizeItems(payload?.items), webpSaveMode, requestId: payload?.requestId, taskId: payload?.taskId || null, cacheId: payload?.cacheId || null });
+        startNumber: Number(payload?.startNumber), items: sanitizeItems(payload?.items), webpSaveMode, requestId: payload?.requestId, taskId: payload?.taskId || null, cacheId: payload?.cacheId || null });}finally{browserPreview.resume();}
     } catch (error) { return errorResult(error); }
   });
   ipcMain.handle('gallery-cache:prepare', async (event, payload) => {
     try {
       requireReaderSender(event);
-      return await galleryTaskService.prepareCache({ galleryUrl: String(payload?.galleryUrl || ''), items: sanitizeItems(payload?.items), cacheId: payload?.cacheId || null, similarity: payload?.similarity === true });
+      await browserPreview.pause();try{return await galleryTaskService.prepareCache({ galleryUrl: String(payload?.galleryUrl || ''), items: sanitizeItems(payload?.items), cacheId: payload?.cacheId || null, similarity: payload?.similarity === true });}finally{browserPreview.resume();}
     } catch (error) { return errorResult(error); }
   });
   ipcMain.handle('gallery-cache:cancel', event => {
@@ -713,7 +774,7 @@ function registerIpcHandlers() {
     catch (error) { return errorResult(error); }
   });
   ipcMain.handle("gallery-download:resume", async (event, payload) => {
-    try { requireReaderSender(event); if (!currentDirectory) throw new Error('请先选择保存目录'); return await galleryTaskService.resume(currentDirectory, String(payload?.taskId || ''), payload?.requestId); }
+    try { requireReaderSender(event); if (!currentDirectory) throw new Error('请先选择保存目录');await browserPreview.pause();try{return await galleryTaskService.resume(currentDirectory, String(payload?.taskId || ''), payload?.requestId);}finally{browserPreview.resume();} }
     catch (error) { return errorResult(error); }
   });
   ipcMain.handle("gallery-download:cancel", async (event) => {
@@ -827,8 +888,15 @@ app.whenReady().then(async () => {
   galleryTaskService.cacheRoot = path.join(app.getPath('userData'), 'gallery-content-cache');
   for(const target of [session.defaultSession,session.fromPartition('persist:tuxia-browser')]) {
     target.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,callback)=>{
-      if(details.resourceType!=='image'){callback({cancel:false});return;}
-      galleryTaskService.rateLimits().then(records=>callback({cancel:Number(records[new URL(details.url).host]||0)>Date.now()}),()=>callback({cancel:true}));
+      (async()=>{
+        if(browserSessionNetwork.strictContents.has(details.webContentsId))await browserSessionNetwork.validateUrl(details.url);
+        if(details.resourceType==='image')await browserSessionNetwork.waitAllowed(details.url);
+        callback({cancel:false});
+      })().catch(()=>callback({cancel:true}));
+    });
+    if(target===session.fromPartition('persist:tuxia-browser'))target.webRequest.onHeadersReceived({urls:['http://*/*','https://*/*']},(details,callback)=>{
+      if(details.statusCode===429){const key=Object.keys(details.responseHeaders||{}).find(k=>k.toLowerCase()==='retry-after');galleryTaskService.setRateLimit(new URL(details.url).host,Date.now()+retryDelay(details.responseHeaders?.[key]?.[0])).catch(()=>{});}
+      callback({});
     });
   }
   await galleryTaskService.expireCaches();
@@ -842,6 +910,7 @@ app.whenReady().then(async () => {
   readerService = new ReaderService(readerProgressStore, inspectorService, chapterVariants);
   session.defaultSession.protocol.handle("tuxia-reader", (request) => readerService.imageResponse(request.url));
   session.defaultSession.protocol.handle("tuxia-inspector", (request) => inspectorService.imageResponse(request.url));
+  session.defaultSession.protocol.handle('tuxia-preview',request=>browserPreview.response(request));
   const settings = await settingsStore.read();
   currentDirectory = settings.lastDownloadDirectory;
   hasChosenDownloadDirectory = settings.hasChosenDownloadDirectory;
@@ -857,6 +926,7 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", async () => {
+  await browserPreview.clear();
   await galleryTaskService.abandonCandidates();
   if (process.platform !== "darwin") app.quit();
 });

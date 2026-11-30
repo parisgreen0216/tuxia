@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Read-only acceptance against an explicitly supplied local manga directory.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");

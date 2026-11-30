@@ -6,6 +6,7 @@ export function createContentDedupUI(queue, ui, getSource) {
   document.querySelector('#pixelFilter').after(host);
   let hashes=new Map(), snapshot=new Map(), overrides=new Map(), cacheId=null, active=false, resetting=false, generation=0, state='尚未校验';
   const status=host.querySelector('#dedupStatus'), groups=host.querySelector('#dedupGroups');
+  host.querySelector('details').style.cssText='flex-basis:100%;min-width:0;max-width:100%';
   let currentGroups={groups:[],duplicateCount:0}, resetPromise=null;
   function refreshSummary() {
     const items=queue.getAll(),records=items.map(item=>hashes.get(item.id)).filter((record,index)=>record?.url===items[index].url);
@@ -42,12 +43,15 @@ export function createContentDedupUI(queue, ui, getSource) {
     groups.replaceChildren();
     for(const group of result.groups) {
       const row=document.createElement('div');
+      row.style.cssText='display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%';
       row.append(document.createTextNode(`重复组 · 默认保留 #${queue.getById(group.representative).order+1} `));
       for(const id of group.ids) {
         const item=queue.getById(id),label=document.createElement('label'),input=document.createElement('input');
         input.type='checkbox';input.checked=item.selected;input.dataset.duplicateId=id;
         input.onchange=()=>{overrides.set(id,input.checked);queue.setSelected(id,input.checked);ui.render({preserveScroll:true});};
-        label.append(input,document.createTextNode(`#${item.order+1} `));row.append(label);
+        const image=document.createElement('img'),source=ui.imageSource(item.url,item.sourcePage);if(source)image.src=source;
+        image.style.cssText='width:80px;height:80px;object-fit:contain;cursor:zoom-in';image.alt=`重复候选 #${item.order+1}`;image.onclick=()=>ui.openPreview(item.id);
+        label.append(input,document.createTextNode(`#${item.order+1} `));row.append(image,label);
       }
       groups.append(row);
     }
@@ -79,7 +83,7 @@ export function createContentDedupUI(queue, ui, getSource) {
       if(!result.ok)throw new Error(result.error?.message||'内容校验失败');
       cacheId=result.cacheId;
       result.results.forEach((record,index)=>hashes.set(requests[index].id,{...record,valid:record.ok===true&&record.url===requests[index].url,url:requests[index].url}));
-      state=result.cancelled?'已取消，已校验内容保留':result.results.some(r=>r.code==='rate-limited')?'网站限流，校验已暂停':'校验完成';
+      state=result.cancelled?'已取消，已校验内容保留':result.results.some(r=>r.code==='browser-verification')?'网站需要验证，校验已暂停':result.results.some(r=>r.code==='rate-limited')?'网站限流，校验已暂停':'校验完成';
     }catch(error){state=error.message;}finally{if(token===generation){active=false;ui.setBusy(false);ui.render();}}
   };
   host.querySelector('#dedupCancel').onclick=()=>window.tuxiaDesktop.cancelGalleryCache();

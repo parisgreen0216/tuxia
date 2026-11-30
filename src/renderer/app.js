@@ -1,6 +1,7 @@
 import { collectImagesFromHtml } from "./collector.js";
 import { collectGallery } from "./gallery-service.js";
 import { is8seListingUrl } from "./gallery-8se.js";
+import {isTuzacAlbumUrl} from './gallery-tuzac.js';
 import { createComicUI } from "./comic-ui.js";
 import { createReaderUI } from "./reader-ui.js";
 import { createInspectorUI } from "./inspector-ui.js";
@@ -63,6 +64,16 @@ let pendingProbe = null;
 let savedResumeTask = null;
 const contentDedup = createContentDedupUI(queue,ui,()=>currentSourceUrl || queue.getAll()[0]?.sourcePage);
 const similarityUI=createSimilarityUI(queue,ui,contentDedup,()=>currentSourceUrl||queue.getAll()[0]?.sourcePage);
+window.tuxiaDesktop?.onBrowserPreviewState?.(state=>ui.previewState(state));
+async function resetBrowserPreviews(){ui.setPreviewSources();await window.tuxiaDesktop?.registerBrowserPreviews?.({items:[]});}
+async function configureBrowserPreviews(){
+  if(!window.tuxiaDesktop?.registerBrowserPreviews)return;
+  ui.setPreviewSources([],true);
+  const items=[...new Map(queue.getAll().flatMap(item=>(item.candidates?.length?item.candidates:[item]).map(candidate=>({url:candidate.url,sourcePage:item.sourcePage||currentSourceUrl}))).map(item=>[JSON.stringify([item.url,item.sourcePage]),item])).values()];
+  const result=await window.tuxiaDesktop.registerBrowserPreviews({galleryUrl:currentSourceUrl,items});
+  if(!result.ok)throw new Error(result.error?.message||'会话预览准备失败');
+  ui.setPreviewSources(result.sources,result.browserSession);
+}
 function chooseSavedTask(tasks, allowNew = false) {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog');
@@ -84,7 +95,9 @@ function chooseSavedTask(tasks, allowNew = false) {
 }
 
 async function resumeSavedTask(task) {
+  await resetBrowserPreviews();
   savedResumeTask = task;
+  currentSourceUrl=task.galleryUrl;
   queue.replace([]); ui.clearDownloadResult(); ui.setGallerySummary(null); ui.render();
   ui.setTitle(task.title || '继续未完成任务'); ui.showResults(); ui.setBusy(true); ui.setGalleryRunning(true);
   activeDownloadRequestId = crypto.randomUUID();
@@ -101,10 +114,15 @@ async function resumeSavedTask(task) {
 }
 let screenBeforeBrowser = "hero";
 const browserCaptures = new BrowserCaptureQueue();
+let identifyingBrowserAlbum=false,browserPageScroll=null;
 let fullPageAddedKeys = new Set();
 const browserResolver = new BrowserCaptureResolver(
   browserCaptures,
-  (urls, requestId) => probeImageCandidates(urls, requestId),
+  async (urls, requestId) => {
+    // Validate the loaded document before using its Session for size probes.
+    const page = await readSessionPage();
+    return probeImageCandidates(browserCaptures.probeRequests(urls, page.finalUrl), requestId);
+  },
   () => browserUI.renderSelection(browserCaptures.getAll())
 );
 
@@ -129,6 +147,7 @@ const browserUI = createBrowserUI({
   onStopAutoScroll: () => stopBrowserAutoScroll(),
   onSaveScrollSettings: (value) => setScrollSettings(value),
   onFinish: finishBrowserCollection,
+  onAlbum: collectBrowserAlbum,
   onReturn: returnFromBrowser
 });
 
@@ -147,6 +166,7 @@ async function startImageProbing() {
 }
 
 async function startCollection(rawUrl, { ordinary = false } = {}) {
+  await resetBrowserPreviews();
   similarityUI.reset();
   await contentDedup.reset();
   const generation = ++collectionGeneration;
@@ -203,6 +223,7 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
       }
     }
     queue.replace(result.images);
+    await configureBrowserPreviews();
     currentResult = null;
     ui.setTitle(result.title);
     ui.setGallerySummary(currentGalleryAnalysis);
@@ -243,12 +264,16 @@ async function enterBrowserMode(rawUrl = currentSourceUrl) {
 
 async function finishBrowserCollection() {
   browserUI.setEnding(true);
+  try {
+  const page=await readSessionPage();
+  currentSourceUrl=page.finalUrl;
   await stopBrowserCapture();
   await browserResolver.flush();
   const items = browserCaptures.getAll().map((item, order) => ({ ...item, order, selected: true }));
-  await closeBrowserMode();
+  await setBrowserBounds({x:0,y:0,width:0,height:0});
   browserUI.hide();
-  queue.replace(items);
+    similarityUI.reset();await contentDedup.reset();queue.replace(items);
+    await configureBrowserPreviews();
   currentResult = null;
   activeDownloadRequestId = null;
   ui.clearDownloadResult();
@@ -259,7 +284,48 @@ async function finishBrowserCollection() {
   ui.render();
   ui.showResults();
   browserCaptures.clear();
+  pendingProbe=startImageProbing();
+  } catch(error){browserUI.showAssistMessage(error.message);}
   browserUI.setEnding(false);
+}
+
+async function readSessionPage(url=null) {
+  const result=await (url?window.tuxiaDesktop.readBrowserPage(url):window.tuxiaDesktop.snapshotBrowserPage());
+  if(!result.ok)throw Object.assign(new Error(result.error?.message||'浏览器页面读取失败'),{code:result.error?.code,status:result.error?.status});
+  return result;
+}
+
+async function collectBrowserAlbum() {
+  browserUI.setEnding(true);
+  identifyingBrowserAlbum=true;
+  const generation=++collectionGeneration;
+  try {
+    await stopBrowserAutoScroll();
+    let page=await readSessionPage();
+    // Reuse normal browser scrolling to materialize lazy DOM images, not a fixed sleep.
+    const scrollPage=async()=>{
+      const complete=new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{browserPageScroll=null;stopBrowserAutoScroll();reject(new Error('本页加载时间过长，已停止，请人工核对'));},180000);
+        browserPageScroll=result=>{clearTimeout(timer);browserPageScroll=null;result.reason==='error'||result.reason==='maximum'?reject(new Error('本页滚动加载未完整结束，请人工核对')):resolve();};
+      });
+      const started=await startBrowserAutoScroll();if(!started.ok){browserPageScroll?.({reason:'error'});throw new Error(started.error?.message||'网页滚动加载失败');}
+      await complete;
+    };
+    if(isTuzacAlbumUrl(page.finalUrl)){await scrollPage();page=await readSessionPage();}
+    const gallery=await collectGallery(page,{
+      browserSession:true,fetchPage:async(url,context)=>{const result=await readSessionPage(url);if(isTuzacAlbumUrl(result.finalUrl)&&context?.type!=='detail'){await scrollPage();return readSessionPage();}return result;},
+      probeDetails:async requests=>(await probeImageCandidates(requests,`browser-detail-${generation}`)).results,
+      onProgress:({current,total})=>browserUI.showAssistMessage(`正在识别分页 ${current} / ${total}`),
+      onDetailProgress:({current,total})=>browserUI.showAssistMessage(`正在读取详情 ${current} / ${total}`)
+    });
+    if(generation!==collectionGeneration)return;
+    if(!gallery.images.length)throw new Error('当前页面没有可确认的相册图片，请检查验证状态或手动选图');
+    currentSourceUrl=page.finalUrl;currentGalleryAnalysis=gallery;currentResult=null;activeDownloadRequestId=crypto.randomUUID();savedResumeTask=null;
+    await stopBrowserCapture();await setBrowserBounds({x:0,y:0,width:0,height:0});browserUI.hide();browserCaptures.clear();
+    similarityUI.reset();await contentDedup.reset();queue.replace(gallery.images);await configureBrowserPreviews();ui.clearDownloadResult();ui.setTitle(gallery.title);ui.setGallerySummary(gallery);ui.resetFilters();ui.render();ui.showResults();
+    if(gallery.complete)pendingProbe=startImageProbing();
+  } catch(error){browserUI.showAssistMessage(error.message);}
+  finally{identifyingBrowserAlbum=false;browserUI.setEnding(false);}
 }
 
 async function returnFromBrowser(home = false) {
@@ -419,6 +485,7 @@ async function goHome() {
   if (document.body.classList.contains("reader-active") && !await readerUI.goHome()) return;
   if (!document.querySelector("#comicWorkspace").classList.contains("hidden")) comicUI.goHome();
   ++collectionGeneration;
+    await resetBrowserPreviews();
   ui.showHero();
   window.scrollTo(0, 0);
 }
@@ -496,6 +563,7 @@ onBrowserSelectionResult((result) => {
 });
 
 onBrowserFullPageCapture((result) => {
+  if(identifyingBrowserAlbum){if(result?.phase==='finished')browserPageScroll?.(result);return;}
   if (result?.phase === "started") {
     fullPageAddedKeys = new Set();
     return;

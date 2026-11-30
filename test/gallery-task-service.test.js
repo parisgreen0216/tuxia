@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -48,9 +49,8 @@ test('429 按 Retry-After 暂停后续请求，提前恢复不发请求，允许
     assert.equal(first.successCount, 1); assert.deepEqual(hits, ['/1.jpg', '/2.jpg']);
     const again = await service.start(f.params);
     assert.equal(again.status, 'paused'); assert.deepEqual(hits, ['/1.jpg', '/2.jpg']);
-    const taskPath = path.join(f.directory, TASK_NAME);
-    const task = JSON.parse(await fs.readFile(taskPath, 'utf8')); task.retryAt = Date.now() - 1;
-    await fs.writeFile(taskPath, JSON.stringify(task)); limited = false;
+    // Let the real wait expire; editing one task cannot clear the shared host wait.
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,first.retryAt-Date.now())+20));limited = false;
     const done = await service.start(f.params);
     assert.equal(done.status, 'complete'); assert.deepEqual(hits, ['/1.jpg', '/2.jpg', '/2.jpg', '/3.jpg']);
     assert.equal(f.hits.get('/1.jpg'), 1);

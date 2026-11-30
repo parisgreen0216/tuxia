@@ -5,6 +5,7 @@ export function createSimilarityUI(queue,ui,cache,getSource){
  document.querySelector('#contentDedup').after(host);
  let features=new Map(),active=false,generation=0,state='尚未检查',failed=0;
  const status=host.querySelector('#similarStatus'),groups=host.querySelector('#similarGroups');
+ host.querySelector('details').style.cssText='flex-basis:100%;min-width:0;max-width:100%';
  const signature=()=>JSON.stringify(queue.getAll().map(i=>[i.id,i.url,i.sourcePage]));
  let checkedSignature=null;
  let currentGroups=[];
@@ -27,9 +28,9 @@ export function createSimilarityUI(queue,ui,cache,getSource){
    const all=document.createElement('button');all.className='btn ghost compact';all.textContent='本组全部保留';all.onclick=()=>{for(const item of group)queue.setSelected(item.id,true);ui.render();render();};row.append(all);
    for(const item of group){
     const box=document.createElement('div');box.style.width='160px';
-    const image=document.createElement('img');const source=ui.imageSource(item.url);if(source)image.src=source;image.style.cssText='width:160px;height:120px;object-fit:contain;cursor:zoom-in';image.alt=`候选 #${item.order+1}`;
+    const image=document.createElement('img');const source=ui.imageSource(item.url,item.sourcePage);if(source)image.src=source;image.style.cssText='width:160px;height:120px;object-fit:contain;cursor:zoom-in';image.alt=`候选 #${item.order+1}`;
     image.onclick=()=>{
-     const dialog=document.createElement('dialog'),large=document.createElement('img'),close=document.createElement('button');const src=ui.imageSource(item.url);if(src)large.src=src;large.style.cssText='max-width:85vw;max-height:80vh;object-fit:contain';close.textContent='关闭';close.onclick=()=>{dialog.close();dialog.remove();};dialog.append(large,close);document.body.append(dialog);dialog.showModal();dialog.oncancel=()=>dialog.remove();
+     const dialog=document.createElement('dialog'),large=document.createElement('img'),close=document.createElement('button');const src=ui.imageSource(item.url,item.sourcePage,'large');if(src)large.src=src;large.style.cssText='max-width:85vw;max-height:80vh;object-fit:contain';close.textContent='关闭';close.onclick=()=>{dialog.close();dialog.remove();};dialog.append(large,close);document.body.append(dialog);dialog.showModal();dialog.oncancel=()=>dialog.remove();
     };
     const label=document.createElement('label'),input=document.createElement('input');input.type='checkbox';input.checked=item.selected;input.dataset.similarId=item.id;input.onchange=()=>{queue.setSelected(item.id,input.checked);ui.render();render();};
     const f=features.get(item.id),base=features.get(group[0].id);

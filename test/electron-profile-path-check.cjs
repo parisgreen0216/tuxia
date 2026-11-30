@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const fs=require('node:fs'),path=require('node:path'),{app,session}=require('electron');
 const root=path.resolve('dist',`closeout-profile-${Date.now()}`),owned=path.join(root,'userdata');fs.mkdirSync(owned,{recursive:true});
 app.setPath('userData',owned);app.setName('tuxia');

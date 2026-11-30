@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Controlled, resumable real-site acceptance run. This is not product code.
 const fs = require("node:fs/promises");
 const path = require("node:path");

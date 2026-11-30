@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),sharp=require('sharp'),{app}=require('electron');
 const mode=process.argv.find(a=>a.startsWith('--mode='))?.slice(7)||'plain';
 const root=path.resolve('dist',`public-final-${mode}-${Date.now()}`),data=path.join(root,'userdata'),out=path.join(root,'output');fs.mkdirSync(data,{recursive:true});fs.mkdirSync(out);

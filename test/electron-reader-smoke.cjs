@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -44,13 +45,15 @@ async function main() {
     const service = new ReaderService(createReaderProgressStore(path.join(temp, "app-data")));
     session.defaultSession.protocol.handle("tuxia-reader", (request) => service.imageResponse(request.url));
     let readerWidth = 900;
+    let progressSaveCalls = 0;
     const handlers = {
+      'browser:preview-register':()=>({ok:true,browserSession:false,sources:[]}),
       "app:version": () => require("../package.json").version,
       "reader:choose-directory": async () => ({ ok: true, canceled: false, catalog: await service.openDirectory(work) }),
       "reader:get-catalog": async () => ({ ok: true, catalog: await service.catalog() }),
       "reader:open-chapter": async (_event, order) => ({ ok: true, chapter: await service.openChapter(order) }),
       "reader:close-chapter": () => { service.closeChapter(); return { ok: true }; },
-      "reader:save-progress": async (_event, value) => ({ ok: true, position: await service.saveProgress(value) }),
+      "reader:save-progress": async (_event, value) => { progressSaveCalls++; return { ok: true, position: await service.saveProgress(value) }; },
       "reader:get-width": () => readerWidth,
       "reader:set-width": (_event, value) => { readerWidth = value; return value; },
       "reader:get-fullscreen": () => fullscreenState(window),
@@ -109,6 +112,10 @@ async function main() {
     const closingPosition = new Promise((resolve) => ipcMain.once("reader:closing-position", (_event, value) => resolve(value)));
     window.webContents.send("reader:request-close-position");
     assert.equal((await Promise.race([closingPosition, delay(2000).then(() => { throw new Error("关闭前阅读进度未上报"); })])).chapter, 1);
+    const beforeClosingSaves = progressSaveCalls;
+    await evaluate("window.dispatchEvent(new Event('beforeunload')); true");
+    await delay(60);
+    assert.equal(progressSaveCalls, beforeClosingSaves, "主进程已接管最后保存后，卸载事件不得再次排队写进度");
     await evaluate("document.querySelector('#homeBrandBtn').click()");
     await waitUntil(window, "!document.querySelector('#hero').classList.contains('hidden') && document.querySelector('#readerPageWorkspace').classList.contains('hidden')");
     assert.equal((await service.catalog()).progress.recent.chapter, 1);

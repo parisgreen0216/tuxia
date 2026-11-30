@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -15,6 +16,7 @@ let started = null;
 let finishResume = null;
 let fixtureImage = null;
 const handlers = {
+  'browser:preview-register':()=>({ok:true,browserSession:false,sources:[]}),
   "app:version": () => require("../package.json").version,
   "folders:get-current": () => ({ directory: null, available: false, nextNumber: 1 }),
   "preferences:get-thumbnail-size": () => "small",

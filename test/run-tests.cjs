@@ -7,5 +7,5 @@ const files = fs.readdirSync(__dirname)
   .sort()
   .map((name) => path.join("test", name));
 
-const result = spawnSync(process.execPath, ["--test", ...files], { stdio: "inherit" });
+const result = spawnSync(process.execPath, ["--require",path.resolve('test/node-isolation-entry.cjs'),"--test", ...files], { stdio: "inherit" });
 process.exitCode = result.status ?? 1;

@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -22,7 +23,7 @@ test("preload 只暴露固定业务接口，不暴露任意文件系统能力", 
   });
 
   assert.deepEqual(Object.keys(exposed).sort(), [
-    "prepareGalleryCache", "cancelGalleryCache", "discardGalleryCache",
+    "prepareGalleryCache", "cancelGalleryCache", "discardGalleryCache", "snapshotBrowserPage", "readBrowserPage", "registerBrowserPreviews", "onBrowserPreviewState",
     "browserBack", "browserForward", "browserReload", "cancelBrowserSelection", "chooseComicDirectory", "chooseDownloadDirectory", "closeBrowserMode",
     "identifyComic", "prepareComic", "startComicBook", "resumeComicBook", "pauseComicDownload", "verifyComicBook",
     "electronVersion", "fetchPageHtml", "fetch8sePageHtml", "getDownloadDirectory", "getScrollSettings", "getThumbnailSize", "getWebpSaveMode", "isDesktop", "navigateBrowser",

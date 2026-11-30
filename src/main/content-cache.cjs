@@ -49,7 +49,8 @@ class ContentCache {
     } catch { return null; }
   }
 
-  async get(url, sourcePage = null) {
+  async get(url, sourcePage = null, {signal} = {}) {
+    if(signal?.aborted)throw Object.assign(new Error('内容读取已取消'),{name:'AbortError'});
     if (this.active) throw new Error('内容校验正在进行');
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error('无效图片地址');
@@ -71,6 +72,7 @@ class ContentCache {
     if (space.bavail * space.bsize < this.maximumBytes) throw Object.assign(new Error('缓存磁盘空间不足'), { code: 'ENOSPC' });
     this.active = true;
     const controller = new AbortController(); this.controller = controller;
+    const externalAbort=()=>controller.abort();signal?.addEventListener('abort',externalAbort,{once:true});if(signal?.aborted)controller.abort();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const temporary = path.join(this.root, `${key}-${crypto.randomUUID()}.part`);
     try {
@@ -108,6 +110,7 @@ class ContentCache {
       return { ...result, cacheHit: false };
     } finally {
       clearTimeout(timer); this.controller = null; this.active = false;
+      signal?.removeEventListener('abort',externalAbort);
       await fs.unlink(temporary).catch(() => {});
     }
   }

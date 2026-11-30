@@ -1,6 +1,6 @@
 {
   "name": "tuxia",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "private": true,
   "description": "图匣：网页图片采集、筛选与下载的 Windows 桌面工具",
   "main": "src/main/main.cjs",
@@ -8,8 +8,9 @@
   "scripts": {
     "start": "electron .",
     "test": "node test/run-tests.cjs",
-    "test:electron": "electron test/electron-browser-smoke.cjs",
-    "test:gallery:electron": "electron test/electron-gallery-smoke.cjs",
+    "test:electron": "node test/run-electron.cjs electron-browser-smoke.cjs",
+    "test:gallery:electron": "node test/run-electron.cjs electron-gallery-smoke.cjs",
+    "test:session:electron": "node test/run-electron.cjs electron-session-preview.cjs",
     "icons:build": "node build/generate-icon.cjs",
     "prepack:win": "npm run icons:build",
     "pack:win": "electron-builder --dir --win --x64",

@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -199,6 +200,7 @@ async function main() {
     if (screenshotDirectory) await fs.writeFile(path.join(screenshotDirectory, '08-整话已应用.png'), (await window.webContents.capturePage()).toPNG());
     assert.equal(errors.length, 0, errors.join("\n"));
     console.log("Inspector Electron smoke passed: fixed slots, comparison, partial preview, keep, return to reader");
+    console.log(JSON.stringify({ok:true,fixedSlots:true,comparison:true,partialPreview:true,returnToReader:true}));
   } finally {
     window?.destroy();
     await fs.rm(temp, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 });

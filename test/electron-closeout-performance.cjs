@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto'),{performance}=require('node:perf_hooks'),{app}=require('electron');
 const resumeRoot=process.argv.find(a=>a.startsWith('--resume-root='))?.slice(14);
 const root=path.resolve(resumeRoot||path.join('dist',`closeout-performance-${Date.now()}`)),user=path.join(root,'userdata'),output=path.join(root,'output');fs.mkdirSync(output,{recursive:true});fs.mkdirSync(user,{recursive:true});
@@ -11,7 +12,7 @@ app.on('browser-window-created',(_,w)=>{win=w;});
  server=http.createServer((req,res)=>{requests.push({at:Date.now(),url:req.url,ua:req.headers['user-agent']});const u=new URL(req.url,'http://localhost'),i=Number(u.searchParams.get('i'));
   if(u.pathname==='/image'){const index=i%fixtures.length;res.setHeader('Content-Type',`image/${formats[index]}`);res.end(fixtures[index]);return;}
   const n=Number(u.searchParams.get('n'))||100;res.setHeader('Content-Type','text/html');res.end(`<title>Closeout ${n}</title><article>${Array.from({length:n},(_,j)=>`<p><img src='/image?i=${j}&n=${n}'></p>`).join('')}</article>`);
- });await new Promise(r=>server.listen(0,'127.0.0.1',r));const base=`http://127.0.0.1:${server.address().port}`;
+ });await require('./local-server.cjs').listen(server);const base=`http://127.0.0.1:${server.address().port}`;
  while(!win||win.webContents.isLoadingMainFrame())await wait(30);win.show();win.focus();
  const ex=code=>win.webContents.executeJavaScript(code),until=async(code,timeout=900000)=>{const end=Date.now()+timeout;let steps=0;while(Date.now()<end){if(await ex('window.__closeoutError'))throw Error(await ex('window.__closeoutError'));if(await ex(code))return;if(++steps%20===0){const ui=await ex("({ready:document.readyState,save:document.querySelector('#saveDirectory')?.textContent,progress:document.querySelector('#progressText')?.textContent,dialog:document.querySelector('dialog[open]')?.textContent,complete:document.querySelector('#downloadComplete')?.className})");await fs.promises.writeFile(path.join(root,'waiting.json'),JSON.stringify({at:new Date().toISOString(),condition:code,ui}));}await wait(50);}throw Error(`Timed out: ${code}`);};
  await ex("window.alert=m=>window.__closeoutError=String(m);window.confirm=()=>true;window.__beats={last:performance.now(),max:0};setInterval(()=>{const n=performance.now();window.__beats.max=Math.max(window.__beats.max,n-window.__beats.last);window.__beats.last=n},16);true");

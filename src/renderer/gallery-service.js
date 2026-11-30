@@ -1,6 +1,7 @@
 import { analyzeGalleryPage, normalizeGalleryTitle } from "./gallery-detector.js";
 import { expandDetailImages } from "./gallery-detail.js";
 import { analyze8sePage, extract8seDetailCandidates, is8seListingUrl } from "./gallery-8se.js";
+import {analyzeTuzacPage,isTuzacAlbumUrl} from './gallery-tuzac.js';
 
 export const MAX_GALLERY_PAGES = 30;
 export const MAX_GALLERY_IMAGES = 1500;
@@ -17,7 +18,7 @@ export async function collectGallery(firstPage, options = {}) {
   const maxPages = Math.min(MAX_GALLERY_PAGES, options.maxPages ?? MAX_GALLERY_PAGES);
   const maxImages = Math.min(MAX_GALLERY_IMAGES, options.maxImages ?? MAX_GALLERY_IMAGES);
   const special = is8seListingUrl(firstPage.finalUrl);
-  const analyze = special ? analyze8sePage : analyzeGalleryPage;
+  const analyze = special ? analyze8sePage : isTuzacAlbumUrl(firstPage.finalUrl) ? analyzeTuzacPage : analyzeGalleryPage;
   const first = analyze(firstPage.html, firstPage.finalUrl, { parser });
   const initialNumber = first.inferredPageNumber ?? first.pageNumber ?? 1;
   first.pageNumber = initialNumber;
@@ -77,6 +78,9 @@ export async function collectGallery(firstPage, options = {}) {
       discover(page);
     } catch (error) {
       failures.push({ number, url, error: error?.message || "分页读取失败" });
+      if(['browser-verification','rate-limited'].includes(error?.code)) {
+        warnings.push(error.message);break;
+      }
     }
   }
 
@@ -103,7 +107,7 @@ export async function collectGallery(firstPage, options = {}) {
   }
   const truncated = orderedPages.reduce((count, [, page]) => count + page.images.length, 0) > maxImages;
   const details = await expandDetailImages(images, {
-    fetchPage, parser, maxDetails: options.maxDetails, concurrency: special ? 1 : 3,
+    fetchPage, parser, maxDetails: options.maxDetails, concurrency: special || options.browserSession ? 1 : 3,
     probeCandidates: special ? null : options.probeDetails,
     extractCandidates: special ? (html, detailUrl, item, selectedParser) =>
       extract8seDetailCandidates(html, detailUrl, item.candidates[0].url, selectedParser) : undefined,

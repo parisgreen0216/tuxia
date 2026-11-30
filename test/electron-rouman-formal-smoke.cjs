@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Manual, real-network acceptance. Uses the actual app UI, IPC and downloader in an isolated task directory.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');

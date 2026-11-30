@@ -30,7 +30,9 @@ test/*.tap
 !/scripts/verify-packaged-sharp.cjs
 !/scripts/run-final-gallery-matrix.cjs
 !/scripts/run-081-final.cjs
+!/scripts/audit-release-package.cjs
+!/scripts/prepare-installed-acceptance.cjs
+!/scripts/protect-release-files.cjs
 /test/manual-bakamh-probe.cjs
 /test/manual-official-apply.cjs
-/test/native-image-click.cjs
 /test/打开排序测试.cmd

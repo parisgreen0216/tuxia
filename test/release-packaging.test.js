@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -12,7 +13,7 @@ test("Windows安装器提供路径选择并保留用户数据", () => {
   const manifest = JSON.parse(read("package.json"));
   const lock = JSON.parse(read("package-lock.json"));
   const build = manifest.build;
-  assert.equal(manifest.version, "0.8.1");
+  assert.equal(manifest.version, "0.8.2");
   assert.equal(lock.version, manifest.version);
   assert.equal(lock.packages[""].version, manifest.version);
   assert.match(read("index.html"), new RegExp(`id="appVersion">v${manifest.version.replaceAll('.', '\\.')}`));

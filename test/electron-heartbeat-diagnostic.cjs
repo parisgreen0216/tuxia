@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const fs=require('node:fs'),path=require('node:path'),{app}=require('electron'),{monitorEventLoopDelay}=require('node:perf_hooks');
 const root=path.resolve('dist',`heartbeat-diagnostic-${Date.now()}`);fs.mkdirSync(path.join(root,'userdata'),{recursive:true});app.setPath('userData',path.join(root,'userdata'));
 const hiddenMs=Math.min(600000,Number(process.argv.find(v=>v.startsWith('--hidden-ms='))?.slice(12)||3500));

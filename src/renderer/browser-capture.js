@@ -137,6 +137,13 @@ export class BrowserCaptureQueue {
       .map((candidate) => candidate.url)))];
   }
 
+  probeRequests(urls, fallbackSource) {
+    return urls.map(url => ({
+      url,
+      sourcePage: this.items.find(item => item.candidates.some(candidate => candidate.url === url))?.sourcePage || fallbackSource
+    }));
+  }
+
   markProbing(urls) {
     const targets = new Set(urls);
     this.items.forEach((item) => item.candidates.forEach((candidate) => {

@@ -137,7 +137,7 @@ class BrowserModeController {
     this.create();
     this.acceptingCaptures = true;
     if (url) await this.navigate(url);
-    return this.state(url ? "loading" : "ready");
+    return this.state(url ? "loaded" : "ready");
   }
 
   async navigate(value) {
@@ -195,6 +195,59 @@ class BrowserModeController {
     this.acceptingCaptures = false;
     await this.assist.stopAll("finish");
     return this.state("resolving");
+  }
+
+  async snapshot() {
+    const contents=this.view?.webContents;
+    if(!contents||contents.isDestroyed())throw new Error('请先在内置浏览器打开并验证网页');
+    if(contents.isLoadingMainFrame())throw new Error('网页仍在加载，请加载完成后重试');
+    const finalUrl=normalizeBrowserUrl(contents.getURL());
+    const data=await contents.executeJavaScript(`(() => {
+      const candidates=new Set(document.querySelectorAll('dialog[open],[aria-modal="true"],[role="dialog"],[id*="age"],[class*="age"]'));
+      for(let node=document.elementFromPoint(innerWidth/2,innerHeight/2),i=0;node&&i<12;node=node.parentElement,i++)if(getComputedStyle(node).position==='fixed')candidates.add(node);
+      const verificationVisible=[...candidates].some(node=>{
+        const style=getComputedStyle(node),r=node.getBoundingClientRect();
+        const semantic=/^(?:DIALOG)$/.test(node.tagName)||node.getAttribute('aria-modal')==='true'||node.getAttribute('role')==='dialog'||style.position==='fixed'||/(?:^|[\\s_-])age(?:[\\s_-]|$)|ageverify|agegate|ageverification|agecheck/i.test(node.id+' '+node.className);
+        return semantic&&style.display!=='none'&&style.visibility!=='hidden'&&Number(style.opacity)!==0&&r.width*r.height>innerWidth*innerHeight*0.08&&r.bottom>0&&r.top<innerHeight
+          &&/已满\\s*18|年满\\s*18|18\\s*(?:岁|周岁)|age\\s*(?:verification|verify)|over\\s*18|confirm\\s+your\\s+age|verify\\s+your\\s+age/i.test(node.innerText||'')
+          &&!!node.querySelector('button,a,input');
+      });
+      if(verificationVisible)return {verificationVisible:true};
+      const clone=document.documentElement.cloneNode(true);
+      for(const script of clone.querySelectorAll('script'))if(!/application\\/(?:ld\\+)?json/i.test(script.type))script.remove();
+      for(const input of clone.querySelectorAll('input,textarea')){input.removeAttribute('value');input.textContent='';}
+      const original=[...document.images];[...clone.querySelectorAll('img')].forEach((image,i)=>{if(original[i]?.currentSrc&&original[i]?.naturalWidth)image.setAttribute('src',original[i].currentSrc);});
+      return {html:clone.outerHTML,title:document.title,documentUrl:location.href,readyState:document.readyState};
+    })()`);
+    if(data.verificationVisible)throw Object.assign(new Error('网站仍显示年龄验证，请由用户手动完成后再采集'),{code:'browser-verification'});
+    if(Buffer.byteLength(data.html)>20*1024*1024)throw new Error('网页内容过大，无法安全读取');
+    if(data.documentUrl!==finalUrl||data.readyState==='loading')throw new Error('网页尚未完成导航，请加载完成后重试');
+    return {ok:true,...data,finalUrl,status:200,contentType:'text/html',charset:'utf-8'};
+  }
+
+  async followLink(value) {
+    const contents=this.view?.webContents;if(!contents||contents.isDestroyed())throw new Error('浏览器已关闭');
+    const target=new URL(value);target.hash='';
+    const canonical=url=>{const parsed=new URL(url);parsed.hash='';return parsed.href;};
+    const pageState=()=>contents.executeJavaScript(`(()=>{const root=document.querySelector('article,main')||document;return {url:location.href,epoch:performance.timeOrigin,ready:document.readyState,signature:[...root.querySelectorAll('img')].filter(i=>i.getClientRects().length).map(i=>i.getAttribute('data-original')||i.getAttribute('data-src')||i.currentSrc||i.src).join('\\n')}})()`);
+    const before=await pageState();
+    const point=await contents.executeJavaScript(`(()=>{const target=${JSON.stringify(target.href)};const a=[...document.querySelectorAll('a[href]')].find(a=>{try{const u=new URL(a.href);u.hash='';return u.href===target;}catch{return false;}});if(!a)return null;a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),top=document.elementFromPoint(x,y);if(!r.width||!r.height||!(top===a||a.contains(top)))throw new Error('分页入口被遮挡，请在浏览器处理弹层后继续');return {x,y};})()`);
+    if(!point)return false;
+    contents.focus();
+    contents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount:1});contents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount:1});
+    const end=Date.now()+25000;while(Date.now()<end){
+      if(contents.isDestroyed())throw new Error('浏览器已关闭');
+      if(!contents.isLoadingMainFrame()&&canonical(contents.getURL())===target.href){try{
+        const after=await pageState();
+        // A new document is valid even if two page positions use identical images.
+        // For in-place navigation require changed content so a URL-only update
+        // cannot accidentally return the previous page's DOM.
+        if(canonical(after.url)===target.href&&after.ready!=='loading'
+          &&(after.epoch!==before.epoch||after.signature!==before.signature))return true;
+      }catch{}}
+      await new Promise(r=>setTimeout(r,60));
+    }
+    throw new Error('网页未完成正常分页导航，请在浏览器核对');
   }
 
   close() {

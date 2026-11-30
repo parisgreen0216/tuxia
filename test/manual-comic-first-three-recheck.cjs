@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Read-only audit of the already downloaded first three chapters.
 const fs = require("node:fs/promises");
 const path = require("node:path");

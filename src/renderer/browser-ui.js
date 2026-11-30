@@ -13,6 +13,7 @@ export function createBrowserUI(handlers) {
     go: document.querySelector("#browserGoBtn"),
     select: document.querySelector("#browserSelectBtn"),
     autoScroll: document.querySelector("#browserAutoScrollBtn"),
+    album:document.querySelector('#browserAlbumBtn'),
     scrollSettingsButton: document.querySelector("#browserScrollSettingsBtn"),
     scrollSettingsPanel: document.querySelector("#browserScrollSettingsPanel"),
     maxScrollSteps: document.querySelector("#browserMaxScrollSteps"),
@@ -45,6 +46,10 @@ export function createBrowserUI(handlers) {
     document.body.classList.add("browser-open");
     setEnding(false);
     setAssistState(assistState);
+    // A result page can be scrolled far down. Restore the browser viewport
+    // before native page-link input; stale offscreen bounds can drop a click.
+    window.scrollTo(0, 0);
+    reportBounds();
     requestAnimationFrame(reportBounds);
   }
 
@@ -127,6 +132,7 @@ export function createBrowserUI(handlers) {
     elements.address.disabled = ending;
     elements.select.disabled = ending;
     elements.autoScroll.disabled = ending;
+    if(elements.album)elements.album.disabled=ending;
     elements.scrollSettingsButton.disabled = ending;
     if (ending) elements.resolveStatus.textContent = "正在完成候选解析…";
   }
@@ -137,6 +143,7 @@ export function createBrowserUI(handlers) {
   elements.go.addEventListener("click", () => handlers.onNavigate(elements.address.value));
   elements.address.addEventListener("keydown", (event) => { if (event.key === "Enter") handlers.onNavigate(elements.address.value); });
   elements.finish.addEventListener("click", () => { if (!ending) handlers.onFinish(); });
+  elements.album?.addEventListener('click',()=>{if(!ending)handlers.onAlbum?.();});
   elements.returnButton.addEventListener("click", () => { if (!ending) handlers.onReturn(); });
   elements.select.addEventListener("click", () => {
     if (ending) return;

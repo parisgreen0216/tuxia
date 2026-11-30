@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const http = require('node:http');
@@ -56,7 +57,7 @@ async function run(){
     }
     response.writeHead(404);response.end();
   });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  await require('./local-server.cjs').listen(server);
   const url=`http://127.0.0.1:${server.address().port}/work`;
   const fetcher=new PageFetcher();
   let window;
@@ -69,6 +70,7 @@ async function run(){
     const galleryTasks=new GalleryTaskService({onProgress:p=>window?.webContents.send('downloads:progress',p)});
     const directory=()=>({ok:true,directory:root,available:true,nextNumber:1,hasNonstandardFiles:false});
     const handlers={
+      'browser:preview-register':()=>({ok:true,browserSession:false,sources:[]}),
       'app:version':()=>require('../package.json').version,
       'editing:paste':()=>{pasteCalls++;window.webContents.insertText(url);},
       'pages:fetch-html':(_event,payload)=>fetcher.fetchHtml(payload.url),

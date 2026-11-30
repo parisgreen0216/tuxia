@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -5,6 +6,7 @@ const crypto = require('node:crypto');
 const sharp = require('sharp');
 const { app } = require('electron');
 const {currentView,rightClickImage}=require('./native-image-click.cjs');
+const {allowFixture}=require('./browser-session-fixture.cjs');
 const mode = process.argv.find(x => x.startsWith('--mode='))?.split('=')[1] || 'plain';
 const dedup = process.argv.includes('--dedup'), keep = process.argv.includes('--keep');
 const failure=process.argv.includes('--failure');
@@ -39,9 +41,9 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
   let slow=false;
   let failing=failure;
   const server = http.createServer((req, res) => {
-    requests.push({ url: req.url, ua: req.headers['user-agent'] });
+    requests.push({ url: req.url, ua: req.headers['user-agent'], dest:req.headers['sec-fetch-dest'] });
     const image = /^\/image-(\d)\.png$/.exec(req.url);
-    if (image) { if(slow&&req.headers['user-agent']==='Tuxia/0.5'){setTimeout(()=>{res.writeHead(200,{'content-type':'image/png'});res.end(images[Number(image[1])]);},800);return;} if(failing&&image[1]==='4'&&req.headers['user-agent']==='Tuxia/0.5'){res.writeHead(404);return res.end();} if(limited && req.headers['user-agent']==='Tuxia/0.5') { res.writeHead(429,{'retry-after':'60'});return res.end(); } res.writeHead(200, { 'content-type': 'image/png' }); return res.end(images[Number(image[1])]); }
+    if (image) { if(slow&&(req.headers['user-agent']==='Tuxia/0.5'||req.headers['sec-fetch-dest']==='empty')){setTimeout(()=>{res.writeHead(200,{'content-type':'image/png'});res.end(images[Number(image[1])]);},800);return;} if(failing&&image[1]==='4'&&(req.headers['user-agent']==='Tuxia/0.5'||req.headers['sec-fetch-dest']==='empty')){res.writeHead(404);return res.end();} if(limited && (req.headers['user-agent']==='Tuxia/0.5'||req.headers['sec-fetch-dest']==='empty')) { res.writeHead(429,{'retry-after':'60'});return res.end(); } res.writeHead(200, { 'content-type': 'image/png' }); return res.end(images[Number(image[1])]); }
     const detail = /^\/detail\/(\d)$/.exec(req.url);
     const thumb=/^\/thumb\/(\d)\.png$/.exec(req.url);if(thumb){res.writeHead(200,{'content-type':'image/png'});return res.end(thumbs[Number(thumb[1])]);}
     res.writeHead(200, { 'content-type': 'text/html' });
@@ -57,8 +59,9 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
     const indexes = mode === 'multi' ? (page2 ? [3,4] : [0,1,2]) : [0,1,2,3,4];
     res.end(`<title>Cache acceptance</title><style>p{display:inline-block;margin:8px}img{width:80px;height:80px}</style><article class='post-content'>${indexes.map(i => `<p>${mode==='detail' ? `<a href='/detail/${i}'>` : ''}<img src='/image-${i}.png'>${mode==='detail' ? '</a>' : ''}</p>`).join('')}</article>${mode==='multi' ? '<nav class="pagination"><a href="/work?page=1">1</a><a href="/work?page=2">2</a></nav>' : ''}`);
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  await require('./local-server.cjs').listen(server);
   const url = `http://127.0.0.1:${server.address().port}/work`;
+  allowFixture(url);
   while(!formalWindow || formalWindow.webContents.isLoadingMainFrame()) await wait(30);
   const win=formalWindow;
   await wait(200);
@@ -153,17 +156,22 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
       }
       // Use the source contexts actually displayed by the production queue.
       const contexts = await exec("Array.from(document.querySelectorAll('#imageGrid .card')).map(c=>c.dataset)");
+      if(browser&&(rateTest||cancelCheck)){
+        await until("[...document.querySelectorAll('#imageGrid .thumb')].every(i=>i.complete&&i.naturalWidth>0)");
+        const ownedCacheRoot=path.join(user,'gallery-content-cache');
+        for(const id of fs.readdirSync(ownedCacheRoot))if(/^[0-9a-f-]{36}$/.test(id)){const dir=path.join(ownedCacheRoot,id);for(const file of fs.readdirSync(dir))if(/^[0-9a-f]{64}\.image$/.test(file))fs.unlinkSync(path.join(dir,file));}
+      }
       if(rateTest) { await wait(800); limited=true; }
       let prepared;
       if(similar){
         if(cancelCheck)slow=true;
         let originalSelection=5,exactRequests=null;
-        if(dedup){await exec("document.querySelector('#dedupStart').click()");await until("document.querySelector('#dedupStatus').textContent.includes('校验完成')");originalSelection=4;exactRequests=requests.filter(r=>r.ua==='Tuxia/0.5'&&r.url.startsWith('/image-')).length;}
+        if(dedup){await exec("document.querySelector('#dedupStart').click()");await until("document.querySelector('#dedupStatus').textContent.includes('校验完成')");originalSelection=4;exactRequests=requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty')&&r.url.startsWith('/image-')).length;}
         await exec("document.querySelector('#similarStart').click()");
         if(cancelCheck){await wait(150);await exec("document.querySelector('#similarCancel').click()");await until("document.querySelector('#similarStatus').textContent.includes('已取消')");if(!(await exec("document.querySelector('#selectedCount').textContent.includes('5 张')")))throw new Error('cancel changed selection');fs.writeFileSync(path.join(root,'cancel-check.json'),JSON.stringify({ok:true,selection:5,requests},null,2));console.log(JSON.stringify({ok:true,mode:'cancel-check',root}));server.close();app.quit();return;}
         await until(`document.querySelector('#similarStatus').textContent.includes('${rateTest?'限流':'检查完成'}')`);
         if(!(await exec(`document.querySelector('#selectedCount').textContent.includes('${originalSelection} 张')`)))throw new Error('similarity changed selection');
-        if(dedup&&exactRequests!==requests.filter(r=>r.ua==='Tuxia/0.5'&&r.url.startsWith('/image-')).length)throw new Error('similarity refetched exact cache');
+        if(dedup&&exactRequests!==requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty')&&r.url.startsWith('/image-')).length)throw new Error('similarity refetched exact cache');
         if(!rateTest){
         const sensitivity={};
         for(const level of ['strict','loose','standard']){await exec(`document.querySelector('#similarLevel').value='${level}';document.querySelector('#similarLevel').dispatchEvent(new Event('change'))`);await wait(50);sensitivity[level]=await exec("document.querySelector('#similarStatus').textContent");}
@@ -186,10 +194,10 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
       } else prepared = await exec(`window.tuxiaDesktop.prepareGalleryCache({galleryUrl:${JSON.stringify(url)},items:${JSON.stringify(items)}})`);
       if(rateTest) {
         if(dedup||similar ? !prepared.status.includes('限流') : prepared.results[0]?.code!=='rate-limited') throw new Error('cache did not rate-limit');
-        const before=requests.filter(r=>r.ua==='Tuxia/0.5'&&r.url.startsWith('/image-')).length;
+        const before=requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty')&&r.url.startsWith('/image-')).length;
         await exec("document.querySelector('#downloadBtn').click()");
         await until("document.querySelector('#progressText').textContent.includes('暂停')");
-        const after=requests.filter(r=>r.ua==='Tuxia/0.5'&&r.url.startsWith('/image-')).length;
+        const after=requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty')&&r.url.startsWith('/image-')).length;
         if(before!==after) throw new Error('download ignored cache rate-limit');
         await exec(`(()=>{const image=document.createElement('img');image.src=${JSON.stringify(url.replace('/work','')+'/image-0.png?verify-after-limit=1')};document.body.append(image);return true})()`);
         await wait(250);
@@ -199,7 +207,10 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
         console.log(JSON.stringify({ok:true,mode,root,before,after})); server.close();app.quit();return;
       }
       if (!dedup && !similar && (!prepared.ok || prepared.results.filter(x=>x.ok).length!==5)) throw new Error(JSON.stringify(prepared));
-      const before = requests.filter(r=>r.ua==='Tuxia/0.5' && r.url.startsWith('/image-')).length;
+      // End the preview phase (including error responses) before measuring the
+      // formal-save phase. A previously issued preview is not a downloader retry.
+      await until("[...document.querySelectorAll('#imageGrid .thumb')].every(i=>i.complete)");
+      const before = requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty') && r.url.startsWith('/image-')).length;
       if (mode === 'damaged') {
         const cacheRoot = path.join(user, 'gallery-content-cache', prepared.cacheId);
         const entries = fs.readdirSync(cacheRoot).filter(x=>x.endsWith('.image'));
@@ -236,7 +247,7 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
         console.log(JSON.stringify({ok:true,paused:true,root})); server.close(); app.quit(); return;
       }
       await until("!document.querySelector('#downloadComplete').classList.contains('hidden')");
-      const after = requests.filter(r=>r.ua==='Tuxia/0.5' && r.url.startsWith('/image-')).length;
+      const after = requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty') && r.url.startsWith('/image-')).length;
       const files = fs.readdirSync(output).filter(x=>/^\d+\.(png|jpg|webp)$/.test(x)).sort();
       if (files.length !== (similar?(dedup||failure?3:4):failure?3:dedup&&!keep?4:5) || after-before !== (failure?3:mode==='damaged' ? 2 : 0)) throw new Error(`cache reuse failed files=${files.length}, requests=${before}->${after}`);
       const expected=similar?(dedup?images.slice(2):images.slice(1)):dedup&&!keep?[images[0],images[1],images[2],images[4]]:images;
@@ -244,13 +255,13 @@ app.on('browser-window-created',(_,win)=>{formalWindow=win;});
       fs.writeFileSync(path.join(root, 'complete.png'), (await win.capturePage()).toPNG());
       fs.writeFileSync(path.join(root, 'result.json'), JSON.stringify({ mode, before, after, prepared, contexts, rows, requests },null,2));
       if(failure){
-        failing=false;const count=requests.filter(r=>r.ua==='Tuxia/0.5'&&r.url.startsWith('/image-')).length;
+        failing=false;const count=requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty')&&r.url.startsWith('/image-')).length;
         await exec("document.querySelector('#retryFailuresBtn').click()");
         await until("document.querySelector('#downloadComplete h3').textContent==='下载完成'&&!document.querySelector('#downloadComplete').classList.contains('hidden')");
         for(let n=0;n<100&&!fs.existsSync(path.join(output,'004.png'));n++)await wait(50);
         if(!fs.readFileSync(path.join(output,'004.png')).equals(images[4]))throw new Error('failed image recovery mismatch');
         for(const row of rows)if(crypto.createHash('sha256').update(fs.readFileSync(path.join(output,row.file))).digest('hex')!==row.sha256)throw new Error('recovery changed healthy file');
-        const next=requests.filter(r=>r.ua==='Tuxia/0.5'&&r.url.startsWith('/image-')).length;if(next-count!==1)throw new Error('recovery repeated healthy downloads');
+        const next=requests.filter(r=>(r.ua==='Tuxia/0.5'||r.dest==='empty')&&r.url.startsWith('/image-')).length;if(next-count!==1)throw new Error('recovery repeated healthy downloads');
         fs.writeFileSync(path.join(root,'failure-recovered.json'),JSON.stringify({ok:true,mode,requestsBefore:count,requestsAfter:next},null,2));
       }
       console.log(JSON.stringify({ ok:true, mode, root, before, after, rows }));

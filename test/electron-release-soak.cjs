@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const fs=require('node:fs'),fsp=require('node:fs/promises'),path=require('node:path'),http=require('node:http'),crypto=require('node:crypto');
 const {app,powerSaveBlocker,powerMonitor}=require('electron');
 const {currentView,rightClickImage}=require('./native-image-click.cjs');
@@ -63,7 +64,7 @@ async function runCycle(){
   if(u.pathname.startsWith('/detail/')){const i=Number(u.pathname.split('/').at(-1));return res.end(`<article><a href='/image/${i}?cycle=${c}'><img src='/image/${i}?cycle=${c}'></a></article>`);}
   const page=Number(u.searchParams.get('page')||1),ids=mode==='multi'?(page===1?[0,1]:[2,3]):[0,1,2,3];
   res.end(`<title>Soak ${c}</title><style>p{display:inline-block;margin:8px}img{width:80px;height:80px}</style><article class='post-content'>${ids.map(i=>`<p>${mode==='detail'?`<a href='/detail/${c}/${i}'>`:''}<img src='/image/${i}?cycle=${c}'>${mode==='detail'?'</a>':''}</p>`).join('')}</article>${mode==='multi'?`<nav class='pagination'><a href='/work?cycle=${c}&mode=multi&page=1'>1</a><a href='/work?cycle=${c}&mode=multi&page=2'>2</a></nav>`:''}`);
- });await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ });await require('./local-server.cjs').listen(server);
  while(!win||win.webContents.isLoadingMainFrame())await wait(30);await wait(400);await install();initialSources=sourceHashes();
  awakeBlocker=powerSaveBlocker.start('prevent-display-sleep');
  if(!powerSaveBlocker.isStarted(awakeBlocker))throw Error('Cannot keep isolated long test awake');

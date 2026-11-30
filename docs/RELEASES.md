@@ -2,17 +2,17 @@
 
 源码保存在main及版本标签；完整Windows安装包保存在GitHub Releases，本地副本位于项目的`release-archive/`。安装包不进入Git源码历史。
 
-每个版本目录保存安装程序、`manifest.json`及`SHA256SUMS.txt`。根目录`versions.json`记录最近三个版本位置，包括缺失版本的明确状态；更早归档不自动删除。
+每个版本目录保存安装程序、`manifest.json`及`SHA256SUMS.txt`。根目录`versions.json`记录最近三个实际存在的完整安装版本；更早归档及缺失版本的历史说明不自动删除。
 
 ## 当前状态
 
 | 版本 | 类型 | 安装包情况 | 源码对应关系 |
 | --- | --- | --- | --- |
+| v0.8.2 | 测试版、GitHub预发布 | 127,677,727字节；Windows Sandbox实际安装及0.8.1覆盖升级通过 | v0.8.2标签；包内正式模块与提交源码核验 |
 | v0.8.1 | 测试版、GitHub预发布 | 已验收的127,668,114字节安装包 | v0.8.1标签；正式源码与包内源码核验 |
 | v0.8.0 | 历史测试安装包 | 保留2026-11-03网络修复构建 | 既有v0.8.0标签保留；该二进制精确构建提交未知 |
-| v0.7.0 | 历史源码 | 安装包缺失，不能回滚安装 | 保留既有v0.7.0源码标签 |
 
-因此目前只有两份不同版本的完整安装程序，尚未达到三份安装包齐全。GitHub此前没有可取回的Release资产；不得以两个0.8.0构建冒充两个不同版本。找到真正的0.7.0安装包后，先核对Windows版本及哈希，再补入归档。
+最近三份完整安装版本为0.8.2、0.8.1、0.8.0。0.7.0安装包仍然缺失，其源码标签及历史说明继续保留，不使用新构建冒充历史安装程序。
 
 ## 后续归档流程
 
@@ -22,7 +22,7 @@
 4. 使用归档脚本保存完整副本，例如：
 
    ```powershell
-   node scripts/archive-release.cjs --installer=<安装包路径> --version=0.8.1 --sha256=<预先核对的SHA-256> --built-at=<ISO时间> --tag=v0.8.1 --commit=<已提交SHA> --release-url=https://github.com/parisgreen0216/tuxia/releases/tag/v0.8.1
+   node scripts/archive-release.cjs --installer=<安装包路径> --version=0.8.2 --sha256=<预先核对的SHA-256> --built-at=<ISO时间> --tag=v0.8.2 --commit=<已提交SHA> --release-url=https://github.com/parisgreen0216/tuxia/releases/tag/v0.8.2
    ```
 
 5. 在对应GitHub Release上传安装包、manifest和校验清单；测试包始终标记prerelease，不自动标为最新稳定版。

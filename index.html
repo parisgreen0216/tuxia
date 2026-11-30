@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https: tuxia-reader: tuxia-inspector:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https: tuxia-reader: tuxia-inspector: tuxia-preview:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
   <title>图匣 · Page Image Folders</title>
   <link rel="icon" type="image/png" href="assets/tuxia-mark.png" />
   <link rel="stylesheet" href="style.css" />
@@ -20,7 +20,7 @@
         <span class="save-path" id="saveDirectory">尚未选择文件夹</span>
         <button class="btn ghost compact" id="chooseDirectoryBtn">选择文件夹</button>
       </div>
-      <div class="header-right">图匣 <span id="appVersion">v0.8.1</span> · 网页图片整理</div>
+      <div class="header-right">图匣 <span id="appVersion">v0.8.2</span> · 网页图片整理</div>
     </header>
 
     <!-- Hero / Input -->
@@ -233,6 +233,7 @@
         <button class="btn primary compact" id="browserGoBtn">打开</button>
         <button class="btn ghost compact" id="browserSelectBtn">框选</button>
         <button class="btn ghost compact" id="browserAutoScrollBtn">采集全页</button>
+        <button class="btn ghost compact" id="browserAlbumBtn">识别整套</button>
         <button class="browser-nav" id="browserScrollSettingsBtn" aria-label="高级滚动设置" title="高级滚动设置">⚙</button>
         <button class="btn primary compact" id="browserFinishBtn">结束采集</button>
       </div>

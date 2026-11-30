@@ -86,15 +86,22 @@ export function createUI(queue) {
   let selectionBrush = null;
   let suppressPreviewClick = false;
   const blockedHosts = new Map();
-  function imageSource(url) {
+  const previewSources=new Map(),previewByUrl=new Map(),previewTargets=new Map();let sessionPreviews=false;
+  function setPreviewSources(sources=[],browserSession=false){
+    sessionPreviews=browserSession;previewSources.clear();previewByUrl.clear();previewTargets.clear();
+    for(const item of sources){previewSources.set(JSON.stringify([item.url,item.sourcePage]),item.previewUrl);
+      previewByUrl.set(item.url,previewByUrl.has(item.url)?null:item.previewUrl);previewTargets.set(item.previewUrl,item.url);}
+  }
+  function imageSource(url,sourcePage=null,size='small') {
     try { if ((blockedHosts.get(new URL(url).host) || 0) > Date.now()) return ''; } catch {}
+    if(sessionPreviews){const target=previewSources.get(JSON.stringify([url,sourcePage]))||previewByUrl.get(url);return target?target+'?size='+size:'';}
     return url;
   }
   function blockRateLimitedImages(host, retryAt) {
     if (!host || !Number.isFinite(retryAt)) return;
     blockedHosts.set(host, retryAt);
     for (const image of document.querySelectorAll('img[src]')) {
-      try { if(new URL(image.getAttribute('src')).host===host) image.removeAttribute('src'); } catch {}
+      try { const raw=new URL(image.getAttribute('src'));const remote=raw.protocol==='tuxia-preview:'?previewTargets.get(raw.protocol+'//'+raw.host+raw.pathname):raw.href;if(remote&&new URL(remote).host===host) image.removeAttribute('src'); } catch {}
     }
   }
 
@@ -157,7 +164,7 @@ export function createUI(queue) {
     renderFormats();
     const visible = queue.filter({ format, mode }).filter(visibleByPixels);
     elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 当前显示 ${visible.length} 张`;
-    elements.grid.innerHTML = visible.length ? visible.map((item) => cardMarkup(item, busy, imageSource(item.url))).join("") : `<div class="empty">${queue.getAll().length ? "没有符合条件的图片" : "没有识别到图片"}</div>`;
+    elements.grid.innerHTML = visible.length ? visible.map((item) => cardMarkup(item, busy, imageSource(item.url,item.sourcePage))).join("") : `<div class="empty">${queue.getAll().length ? "没有符合条件的图片" : "没有识别到图片"}</div>`;
     applyThumbnailSize(thumbnailSize, false);
     updateDownloadSummary();
     if (preserveScroll) requestAnimationFrame(() => window.scrollTo({ top: scrollTop }));
@@ -201,7 +208,7 @@ export function createUI(queue) {
     const { index, total } = previewState.position();
     elements.previewSequence.textContent = `#${formatNumber(item.order + 1)} · ${index + 1} / ${total}`;
     elements.previewDimensions.textContent = dimensionsText(item);
-    const source=imageSource(item.url);
+    const source=imageSource(item.url,item.sourcePage,'large');
     if(!source) elements.previewImage.removeAttribute('src');
     else if (elements.previewImage.getAttribute("src") !== source) elements.previewImage.src = source;
     elements.previewImage.alt = item.alt || "网页图片";
@@ -260,13 +267,13 @@ export function createUI(queue) {
       const followingItem = visibleItems.slice(visibleIndex + 1).find((entry) => elements.grid.querySelector(`.card[data-id="${selectorId(entry.id)}"]`));
       const followingCard = followingItem ? elements.grid.querySelector(`.card[data-id="${selectorId(followingItem.id)}"]`) : null;
       const wrapper = document.createElement("div");
-      wrapper.innerHTML = cardMarkup(item, busy, imageSource(item.url));
+      wrapper.innerHTML = cardMarkup(item, busy, imageSource(item.url,item.sourcePage));
       card = wrapper.firstElementChild;
       if (followingCard) elements.grid.insertBefore(card, followingCard); else elements.grid.append(card);
     }
     if (card) {
       const image = card.querySelector(".thumb");
-      const source = imageSource(item.url);
+      const source = imageSource(item.url,item.sourcePage);
       if (!source) image.removeAttribute('src'); else if (image.getAttribute("src") !== source) image.src = source;
       const name = card.querySelector(".card-name");
       name.title = item.url;
@@ -403,7 +410,7 @@ export function createUI(queue) {
     elements.gallerySummaryText.textContent = `下载任务：已保存 ${result.successCount}/${result.total} 张`;
     elements.galleryPause.classList.add("hidden");
     elements.galleryCancel.classList.toggle("hidden", result.status === "cancelled");
-    elements.progressText.textContent = result.pauseReason === "rate-limited" ? "网站请求过于频繁，已暂停下载" : `${result.status === "cancelled" ? "已取消" : "已暂停"} ${result.successCount} / ${result.total}`;
+    elements.progressText.textContent = result.pauseReason === 'browser-verification' ? `网站需要重新验证，下载已暂停 · ${result.successCount}/${result.total}张；请在浏览器模式完成验证后继续` : result.pauseReason === "rate-limited" ? "网站请求过于频繁，已暂停下载" : `${result.status === "cancelled" ? "已取消" : "已暂停"} ${result.successCount} / ${result.total}`;
     elements.progressDetail.textContent = result.retryAt && Date.now() < result.retryAt ? `可在 ${new Date(result.retryAt).toLocaleString()} 后手动继续；已保存文件会保留。` : "可点击继续未完成的相册下载；关闭软件后重新输入网址也可恢复。";
     setGalleryTaskStatus(result);
   }
@@ -564,7 +571,8 @@ export function createUI(queue) {
     onSelectionSummary: listener => { selectionSummaryListeners.add(listener); return () => selectionSummaryListeners.delete(listener); },
     setWebpSaveMode: applyWebpSaveMode, getWebpSaveMode: () => webpSaveMode,
     getThumbnailSize: () => thumbnailSize, getDirectoryInfo: () => directoryInfo, isBusy: () => busy,
-    imageSource,
+    imageSource,setPreviewSources,openPreview,
+    previewState:state=>{if(state.previewUrl&&!previewTargets.has(state.previewUrl))return;if(state.code==='rate-limited'){try{blockRateLimitedImages(new URL(state.url).host,state.retryAt);}catch{}}for(const item of queue.getAll().filter(i=>i.url===state.url)){const image=elements.grid.querySelector(`.card[data-id="${selectorId(item.id)}"] .thumb`);if(image){image.title=state.message;image.alt=state.message;}}},
     getEligibleCandidates: () => queue.getAll().filter(item => (format === 'all' || item.format === format) && visibleByPixels(item)),
     setTitle: (title) => { elements.title.textContent = title; }, showError: (message) => window.alert(message),
     confirm: (message) => window.confirm(message)

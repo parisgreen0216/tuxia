@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createImageEntry, IMAGE_STATUS, ORIGINAL_CONFIDENCE } from "../src/renderer/image-model.js";

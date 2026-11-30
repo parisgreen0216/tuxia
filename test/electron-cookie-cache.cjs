@@ -1,11 +1,12 @@
+require('./test-isolation.cjs').install();
 const fs=require('node:fs/promises'),sync=require('node:fs'),path=require('node:path'),http=require('node:http'),sharp=require('sharp');
 const {app,session}=require('electron'),{GalleryTaskService,galleryActualExtension}=require('../src/main/gallery-task-service.cjs'),{DownloadManager}=require('../src/main/download-manager.cjs'),{sessionCacheContext}=require('../src/main/cache-context.cjs');
-const root=path.resolve('dist',`cookie-cache-acceptance-${Date.now()}`);sync.mkdirSync(path.join(root,'userdata'),{recursive:true});app.setPath('userData',path.join(root,'userdata'));
+const root=path.resolve('dist',`cookie-cache-acceptance-${Date.now()}`);sync.mkdirSync(path.join(root,'userdata'),{recursive:true});app.setPath('userData',path.join(root,'userdata'));app.setPath('sessionData',path.join(root,'userdata'));
 app.whenReady().then(async()=>{
  let server;
  try{
   const a=await sharp({create:{width:48,height:64,channels:3,background:'red'}}).png().toBuffer(),b=await sharp({create:{width:48,height:64,channels:3,background:'blue'}}).png().toBuffer(),requests=[];
-  server=http.createServer((req,res)=>{const variant=/variant=A/.test(req.headers.cookie||'')?'A':'B';requests.push({url:req.url,variant});res.writeHead(200,{'content-type':'image/png','cache-control':'no-store'});res.end(variant==='A'?a:b);});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+  server=http.createServer((req,res)=>{const variant=/variant=A/.test(req.headers.cookie||'')?'A':'B';requests.push({url:req.url,variant});res.writeHead(200,{'content-type':'image/png','cache-control':'no-store'});res.end(variant==='A'?a:b);});await require('./local-server.cjs').listen(server);
   const url=`http://127.0.0.1:${server.address().port}/image.png`,galleryUrl=new URL('/gallery',url).href,items=[{url,sourcePage:galleryUrl}];
   const sa=session.fromPartition('cookie-isolation-A'),sb=session.fromPartition('cookie-isolation-B');
   await sa.cookies.set({url,name:'variant',value:'A'});await sb.cookies.set({url,name:'variant',value:'B'});

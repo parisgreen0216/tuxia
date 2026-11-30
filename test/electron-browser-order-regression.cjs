@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
@@ -30,7 +31,7 @@ async function run() {
     if (match && images[match[1]]) { res.setHeader('content-type', 'image/png'); return res.end(images[match[1]]); }
     res.writeHead(404); res.end();
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  await require('./local-server.cjs').listen(server);
   const base = `http://127.0.0.1:${server.address().port}`;
   let win;
   try {

@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { groupExactContent, effectiveDeduplicatedIds } from '../src/renderer/content-dedup.js';

@@ -2,7 +2,7 @@ const fs=require('node:fs'),path=require('node:path'),{spawnSync}=require('node:
 const root=path.resolve('dist',`final-matrix-${Date.now()}`);fs.mkdirSync(root,{recursive:true});
 const electron=path.resolve('node_modules/electron/dist/electron.exe'),test=path.resolve('test/electron-content-cache-smoke.cjs'),rows=[];
 const run=(mode,flags)=>{
- const args=[test,`--mode=${mode}`,...flags];const result=spawnSync(electron,args,{encoding:'utf8',timeout:90000,windowsHide:true});
+ const args=[path.resolve('test/electron-isolated-entry.cjs'),'--isolated-test=electron-content-cache-smoke.cjs',`--mode=${mode}`,...flags];const result=spawnSync(electron,args,{encoding:'utf8',timeout:90000,windowsHide:true});
  const log=(result.stdout||'')+(result.stderr||'');fs.writeFileSync(path.join(root,`${rows.length}-${mode}.log`),log);
  const values=log.split(/\r?\n/).filter(l=>l.startsWith('{')).map(l=>{try{return JSON.parse(l);}catch{return null;}}).filter(Boolean);
  const passed=result.status===0&&values.some(v=>v.ok===true)&&!log.includes('Error:');

@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const { app, BrowserWindow, session, WebContentsView } = require("electron");
 const fs = require("node:fs/promises");
 const http = require("node:http");
@@ -132,7 +133,7 @@ async function run() {
     }
     response.writeHead(404).end();
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await require('./local-server.cjs').listen(server);
   const port = server.address().port;
   const baseUrl = `http://127.0.0.1:${port}`;
   const hostWindow = new BrowserWindow({ show: true, width: 1000, height: 700, webPreferences: { backgroundThrottling: false } });

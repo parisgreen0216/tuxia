@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 const { ComicBookService } = require("../src/main/comic-book-service.cjs");
 
 const catalogUrl = process.argv[2];

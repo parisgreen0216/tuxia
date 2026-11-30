@@ -1,0 +1,10 @@
+require('./test-isolation.cjs').install();
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),{app,session}=require('electron');
+const guard=require('./test-isolation.cjs').install(),bad=path.join(os.homedir(),'AppData/Roaming/tuxia'),before=app.getPath('sessionData');
+assert.throws(()=>app.setPath('sessionData',bad),e=>e.code==='test-isolation');assert.equal(app.getPath('sessionData'),before);
+assert.throws(()=>app.commandLine.appendSwitch('disk-cache-dir',bad),e=>e.code==='test-isolation');
+const {GalleryTaskService}=require('../src/main/gallery-task-service.cjs'),{DownloadManager}=require('../src/main/download-manager.cjs'),{ContentCache}=require('../src/main/content-cache.cjs');
+assert.throws(()=>new DownloadManager().start({directory:bad,items:[],startNumber:1}),e=>e.code==='test-isolation');
+assert.throws(()=>new GalleryTaskService({cacheRoot:bad}).candidateCache('https://example.test/',[]),e=>e.code==='test-isolation');
+assert.throws(()=>new ContentCache(bad,{fetchImpl:()=>{throw Error('Must not request');}}).lookup('https://example.test/img'),e=>e.code==='test-isolation');
+app.whenReady().then(()=>{const s=session.fromPartition('persist:isolation-selftest');guard.check(s.storagePath);fs.writeFileSync(path.join(guard.reportRoot,'negative-test.json'),JSON.stringify({ok:true,blocked:['sessionData','Chromium cache','download directory','original cache','cache read'],actualSession:s.storagePath,cookieDatabase:path.join(s.storagePath,'Network/Cookies')},null,2));console.log(JSON.stringify({ok:true,root:guard.reportRoot}));app.exit(0);});

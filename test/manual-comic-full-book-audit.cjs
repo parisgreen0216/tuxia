@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Independent read-only integrity and content-risk audit for a v2 comic task.
 const fs = require("node:fs/promises");
 const path = require("node:path");

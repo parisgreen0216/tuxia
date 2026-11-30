@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import network from '../src/main/gallery-8se-network.cjs';

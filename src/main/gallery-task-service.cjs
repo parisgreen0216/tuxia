@@ -74,9 +74,15 @@ class GalleryTaskService {
     this.writeChain = Promise.resolve();
     this.thumbnailTasks = new Set();
     this.rateLimitPath = options.rateLimitPath || null;
+    this.liveRateLimits = new Map();
+    this.rateLimitWrites = Promise.resolve();
     this.cacheRoot = options.cacheRoot || null;
     this.cacheContext = options.cacheContext || (async () => 'node-default');
+    this.networkFor = options.networkFor || (() => null);
     this.pendingCaches = new Map();
+    this.candidateCacheIds = new Set();
+    this.previewPins = new Set();
+    this.cacheRegistration = Promise.resolve();
     this.cacheBusy = false;
   }
 
@@ -91,9 +97,43 @@ class GalleryTaskService {
     const manifest = JSON.parse(await fs.readFile(path.join(root, 'owner.json'), 'utf8'));
     if (manifest.owner !== 'tuxia-content-cache-v1' || manifest.id !== id || manifest.galleryUrl !== galleryUrl) return null;
     if (taskId && manifest.taskId !== taskId) return null;
-    if (manifest.context !== await this.cacheContext(galleryUrl)) return null;
-    const manager = this.managerFactory(() => {}, galleryUrl);
+    if (manifest.context !== await this.cacheContext(galleryUrl,manifest.network)) return null;
+    const manager = this.managerFactory(() => {}, galleryUrl, null, manifest.network);
     return new ContentCache(root, { fetchImpl: manager.fetch, rateLimits: () => this.rateLimits(), setRateLimit: (host, until) => this.setRateLimit(host, until) });
+  }
+
+  async candidateCache(galleryUrl, items, {create=true,preview=false}={}) {
+    if(!this.cacheRoot)return null;
+    const operation=this.cacheRegistration.catch(()=>{}).then(async()=>{
+      const matches=(owner)=>items.every(item=>(owner.items||[]).some(old=>old.url===item.url&&old.sourcePage===(item.sourcePage||galleryUrl)));
+      for(const id of new Set([...this.pendingCaches.values(),...this.candidateCacheIds])) {
+        try {const owner=JSON.parse(await fs.readFile(path.join(this.cacheRoot,id,'owner.json'),'utf8'));
+          if(!owner.taskId&&owner.galleryUrl===galleryUrl&&matches(owner)&&(!create||preview||owner.kind==='preview-candidates')&&await this.cacheFor(id,galleryUrl)) {
+            if(preview&&owner.kind!=='preview-candidates'){owner.kind='preview-candidates';const file=path.join(this.cacheRoot,id,'owner.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(owner),{flag:'wx'});await fs.rename(tmp,file);}
+            this.pendingCaches.set(this.cacheSignature(galleryUrl,items),id);return id;
+          }
+        }catch{}
+      }
+      if(!create)return null;
+      const id=crypto.randomUUID(),root=path.join(this.cacheRoot,id),network=this.networkFor(galleryUrl);
+      await fs.mkdir(root,{recursive:true});
+      const normalized=items.map(item=>({url:ensureHttp(item.url),sourcePage:ensureHttp(item.sourcePage||galleryUrl)}));
+      await fs.writeFile(path.join(root,'owner.json'),JSON.stringify({owner:'tuxia-content-cache-v1',kind:preview?'preview-candidates':'content-check',id,galleryUrl,signature:this.cacheSignature(galleryUrl,normalized),items:normalized,network,createdAt:Date.now(),context:await this.cacheContext(galleryUrl,network)}),{flag:'wx'});
+      this.candidateCacheIds.add(id);this.pendingCaches.set(this.cacheSignature(galleryUrl,normalized),id);return id;
+    });
+    this.cacheRegistration=operation;return operation;
+  }
+
+  async previewOriginal(cacheId,galleryUrl,item,{fetch=true,signal}={}) {
+    const root=path.join(this.cacheRoot,cacheId),owner=JSON.parse(await fs.readFile(path.join(root,'owner.json'),'utf8'));
+    if(!(owner.items||[]).some(old=>old.url===item.url&&old.sourcePage===item.sourcePage))throw new Error('预览图片不属于当前采集队列');
+    const cache=await this.cacheFor(cacheId,galleryUrl);if(!cache)throw Object.assign(new Error('预览会话已变化，请重新采集'),{code:'browser-verification'});
+    const cached=await cache.lookup(item.url,item.sourcePage);if(cached)return cached;
+    if(!fetch||this.running)throw Object.assign(new Error('预览暂不可用，请等待当前操作完成'),{code:'preview-busy'});
+    if(signal?.aborted)throw Object.assign(new Error('预览已取消'),{name:'AbortError'});
+    const abort=()=>cache.cancel();signal?.addEventListener('abort',abort,{once:true});
+    try {const result=await cache.get(item.url,item.sourcePage,{signal});if(!result.ok)throw Object.assign(new Error('网站限流，预览已暂停'),{code:result.code,retryAt:result.retryAt});return await cache.lookup(item.url,item.sourcePage);}
+    finally {signal?.removeEventListener('abort',abort);}
   }
 
   async prepareCache({ galleryUrl, items, cacheId = null, similarity = false }) {
@@ -102,17 +142,15 @@ class GalleryTaskService {
     if (!Array.isArray(items) || !items.length || items.length > 10000) throw new Error('图片清单无效');
     items = items.map(item => ({ url: ensureHttp(item.url), sourcePage: ensureHttp(item.sourcePage || galleryUrl) }));
     const signature = this.cacheSignature(galleryUrl, items);
-    const id = cacheId || crypto.randomUUID();
-    if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) throw new Error('缓存身份无效');
+    const implicit = !cacheId;
     this.cacheBusy = true; this.cacheCancelled = false;
     try {
+      const id = cacheId || await this.candidateCache(galleryUrl,items);
+      if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) throw new Error('缓存身份无效');
       const root = path.join(this.cacheRoot, id);
-      if (!cacheId) {
-        await fs.mkdir(root, { recursive: true });
-        await fs.writeFile(path.join(root, 'owner.json'), JSON.stringify({ owner: 'tuxia-content-cache-v1', id, galleryUrl, signature, items, createdAt: Date.now(), context: await this.cacheContext(galleryUrl) }), { flag: 'wx' });
-      } else {
+      {
         const manifest = JSON.parse(await fs.readFile(path.join(root, 'owner.json'), 'utf8'));
-        if ((!similarity && manifest.signature !== signature) || manifest.taskId) throw new Error('缓存图片清单不一致或已归属正式任务');
+        if ((!similarity && manifest.signature !== signature && !((implicit||manifest.kind==='preview-candidates')&&items.every(item=>(manifest.items||[]).some(old=>old.url===item.url&&old.sourcePage===item.sourcePage)))) || manifest.taskId) throw new Error('缓存图片清单不一致或已归属正式任务');
         if(similarity){
           if(!await this.cacheFor(id,galleryUrl))throw new Error('缓存请求上下文已经变化');
           manifest.items=[...new Map([...(manifest.items||[]),...items].map(item=>[JSON.stringify([item.url,item.sourcePage]),item])).values()];
@@ -144,8 +182,10 @@ class GalleryTaskService {
           results.push(safe);
           this.onProgress({state:'content-check',cacheId:id,completed:results.length,total:items.length,verified:results.filter(r=>r.ok).length,failed:results.filter(r=>!r.ok).length});
           if (result.code === 'rate-limited') { this.onProgress({state:'content-limit',rateLimitHost:new URL(item.url).host,retryAt:result.retryAt});break; }
-        } catch (error) { results.push({ ok: false, error: error.code || error.name || 'cache-failed', message: String(error.message).replace(/https?:\/\/\S+/g, '[URL]').slice(0,160) });
-          this.onProgress({state:'content-check',cacheId:id,completed:results.length,total:items.length,verified:results.filter(r=>r.ok).length,failed:results.filter(r=>!r.ok).length}); }
+          if (result.code === 'browser-verification') break;
+        } catch (error) { results.push({ ok: false, code:error.code||null,error: error.code || error.name || 'cache-failed', message: String(error.message).replace(/https?:\/\/\S+/g, '[URL]').slice(0,160) });
+          this.onProgress({state:'content-check',cacheId:id,completed:results.length,total:items.length,verified:results.filter(r=>r.ok).length,failed:results.filter(r=>!r.ok).length});
+          if(error.code==='browser-verification')break; }
       }
       this.pendingCaches.set(signature, id);
       const ownerFile=path.join(root,'owner.json');
@@ -159,14 +199,28 @@ class GalleryTaskService {
   cancelCache() { this.cacheCancelled = true; this.activeCache?.cancel(); return { ok: true }; }
 
   async discardCache(id) {
+    if(this.previewPins.has(id))return {ok:true,retainedForPreview:true};
     if (this.cacheBusy || !this.cacheRoot || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id || '')) return { ok:false };
     const root = path.join(this.cacheRoot,id);
     try { const owner=JSON.parse(await fs.readFile(path.join(root,'owner.json'),'utf8'));
       if(owner.owner!=='tuxia-content-cache-v1'||owner.id!==id||owner.taskId) return {ok:false};
       await fs.rm(root,{recursive:true});
       for(const [key,value] of this.pendingCaches) if(value===id) this.pendingCaches.delete(key);
+      this.candidateCacheIds.delete(id);
       return {ok:true};
     } catch(error) { if(error.code==='ENOENT') return {ok:true}; throw error; }
+  }
+
+  async releasePreviewCache(id) {
+    this.previewPins.delete(id);
+    if(!this.cacheRoot||!/^[0-9a-f-]{36}$/.test(id||''))return;
+    const root=path.join(this.cacheRoot,id);
+    try{const owner=JSON.parse(await fs.readFile(path.join(root,'owner.json'),'utf8'));
+      if(owner.owner==='tuxia-content-cache-v1'&&owner.id===id&&owner.retireWhenUnpinned&&['complete','cancelled'].includes(owner.taskEndState)){
+        await fs.rm(root,{recursive:true});this.candidateCacheIds.delete(id);for(const [signature,value]of this.pendingCaches)if(value===id)this.pendingCaches.delete(signature);return;
+      }
+    }catch(error){if(error.code==='ENOENT')return;throw error;}
+    await this.discardCache(id);
   }
 
   async expireCaches() {
@@ -175,6 +229,8 @@ class GalleryTaskService {
     for(const id of await fs.readdir(this.cacheRoot)) {
       if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) continue;
       try { const owner=JSON.parse(await fs.readFile(path.join(this.cacheRoot,id,'owner.json'),'utf8'));
+        if(owner.owner==='tuxia-content-cache-v1'&&owner.id===id&&owner.retireWhenUnpinned&&['complete','cancelled'].includes(owner.taskEndState)&&!this.previewPins.has(id)){await this.releasePreviewCache(id);continue;}
+        if(owner.owner==='tuxia-content-cache-v1'&&owner.id===id&&!owner.taskId)this.candidateCacheIds.add(id);
         if(!owner.taskId && Number.isFinite(owner.createdAt) && Date.now()-owner.createdAt>7*86400000) await this.discardCache(id);
       }catch { /* Unrecognized files are never removed. */ }
     }
@@ -184,7 +240,7 @@ class GalleryTaskService {
     this.cancelCache();
     for(let i=0;this.cacheBusy&&i<40;i++) await new Promise(resolve=>setTimeout(resolve,50));
     if(this.cacheBusy)return;
-    for(const id of new Set(this.pendingCaches.values())) await this.discardCache(id);
+      for(const id of new Set([...this.pendingCaches.values(),...this.candidateCacheIds])) await this.discardCache(id);
   }
 
   async cleanCache(task) {
@@ -194,7 +250,11 @@ class GalleryTaskService {
       if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(task.cacheId)) return;
       const marker = JSON.parse(await fs.readFile(path.join(root, 'owner.json'), 'utf8'));
       if (marker.owner !== 'tuxia-content-cache-v1' || marker.id !== task.cacheId || marker.taskId !== task.id) return;
+      if(this.previewPins.has(task.cacheId)&&task.status==='complete'){
+        marker.retireWhenUnpinned=true;marker.taskEndState=task.status;const file=path.join(root,'owner.json'),temporary=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(temporary,JSON.stringify(marker),{flag:'wx'});await fs.rename(temporary,file);return;
+      }
       await fs.rm(root, { recursive: true });
+      this.candidateCacheIds.delete(task.cacheId);for(const [signature,value]of this.pendingCaches)if(value===task.cacheId)this.pendingCaches.delete(signature);
     } catch (error) { if (error.code !== 'ENOENT') task.cacheCleanupPending = true; }
   }
 
@@ -265,18 +325,21 @@ class GalleryTaskService {
   }
 
   async rateLimits() {
-    if (!this.rateLimitPath) return {};
-    try { const value = JSON.parse(await this.fs.readFile(this.rateLimitPath, 'utf8')); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid'); return value; }
-    catch (error) { if (error.code === 'ENOENT') return {}; throw new Error('网站限流记录无法读取，已停止请求'); }
+    let value={};
+    if(this.rateLimitPath)try { value = JSON.parse(await this.fs.readFile(this.rateLimitPath, 'utf8')); if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid'); }
+    catch (error) { if (error.code !== 'ENOENT') throw new Error('网站限流记录无法读取，已停止请求'); }
+    for(const [host,until]of this.liveRateLimits)value[host]=Math.max(Number(value[host])||0,until);
+    return value;
   }
 
   async setRateLimit(host, retryAt) {
+    this.liveRateLimits.set(host,Math.max(this.liveRateLimits.get(host)||0,retryAt));
     if (!this.rateLimitPath) return;
-    const records = await this.rateLimits();
-    records[host] = Math.max(Number(records[host]) || 0, retryAt);
-    const temporary = `${this.rateLimitPath}.${crypto.randomUUID()}.tmp`;
-    try { await this.fs.mkdir(path.dirname(this.rateLimitPath), { recursive: true }); await this.fs.writeFile(temporary, JSON.stringify(records), { flag: 'wx' }); await this.fs.rename(temporary, this.rateLimitPath); }
-    finally { await this.fs.unlink(temporary).catch(() => {}); }
+    const write=this.rateLimitWrites.catch(()=>{}).then(async()=>{
+      const records=await this.rateLimits(),temporary = `${this.rateLimitPath}.${crypto.randomUUID()}.tmp`;
+      try { await this.fs.mkdir(path.dirname(this.rateLimitPath), { recursive: true }); await this.fs.writeFile(temporary, JSON.stringify(records), { flag: 'wx' }); await this.fs.rename(temporary, this.rateLimitPath); }
+      finally { await this.fs.unlink(temporary).catch(() => {}); }
+    });this.rateLimitWrites=write;await write;
   }
 
   async reconcile(task) {
@@ -319,7 +382,8 @@ class GalleryTaskService {
       ok: true, galleryTask: true, taskId: task.id, galleryUrl: task.galleryUrl, title: task.title, createdAt: task.createdAt, status: task.status, directory: task.directory,
       total: task.rows.length, successCount: complete.length, failureCount: failures.length,
       failures, retryAt: task.retryAt || null, rateLimitHost: task.rateLimitHost || null, pauseReason: task.pauseReason || null, preserveGaps: true, dynamicWebpPreservedCount: 0,
-      numberRange: { start: task.rows[0].number, end: task.rows.at(-1).number }
+      numberRange: { start: task.rows[0].number, end: task.rows.at(-1).number },
+      browserSession:task.network?.type==='browser-session',verificationUrl:task.pauseReason==='browser-verification'?task.galleryUrl:null
     };
   }
 
@@ -372,8 +436,8 @@ class GalleryTaskService {
           if (await this.existingFile(directory, startNumber + i)) throw new Error('目标目录已有同编号图片，请选择空文件夹');
         }
         task = {
-          version: 1, id: crypto.randomUUID(), directory, galleryUrl,
-          cacheId: cacheId || this.pendingCaches.get(this.cacheSignature(galleryUrl, items)) || null,
+          version: 1, id: crypto.randomUUID(), directory, galleryUrl, network:this.networkFor(galleryUrl),
+          cacheId: cacheId || await this.candidateCache(galleryUrl,items,{create:false}),
           title: String(title || ''), webpSaveMode, status: 'paused', createdAt: new Date().toISOString(),
           rows: items.map((item, i) => ({ order: i, number: startNumber + i,
             url: ensureHttp(item.url), sourcePage: ensureHttp(item.sourcePage || galleryUrl), format: item.format || null,
@@ -434,7 +498,7 @@ class GalleryTaskService {
         }), task.galleryUrl, async entry => {
           try { const cache = await this.cacheFor(task.cacheId, task.galleryUrl, task.id); return cache ? await cache.lookup(entry.url, entry.sourcePage) : null; }
           catch { return null; }
-        });
+        }, task.network);
         try {
           const result = await manager.start({ directory, startNumber: row.number, webpSaveMode: task.webpSaveMode,
             jobId: `${task.id}-${row.number}`,
@@ -462,6 +526,7 @@ class GalleryTaskService {
             task.pauseReason = 'rate-limited';
             this.pauseRequested = true;
           }
+          if(error.code==='browser-verification'){task.pauseReason='browser-verification';this.pauseRequested=true;}
         }
         await this.save(task);
         this.onProgress({ requestId, state: task.pauseReason === 'rate-limited' ? 'rate-limited' : row.status === 'complete' ? 'downloaded' : 'failed', itemId: String(row.number),

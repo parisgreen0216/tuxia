@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Local-only reliability run. Deliberately takes at least 60 minutes.
 const fs = require("node:fs/promises");
 const http = require("node:http");

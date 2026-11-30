@@ -98,7 +98,7 @@ export async function expandDetailImages(images, options = {}) {
       const index = cursor++;
       const item = pending[index];
       try {
-        const page = await fetchPage(item.detailUrl);
+        const page = await fetchPage(item.detailUrl,{type:'detail'});
         const final = httpUrl(page.finalUrl, item.detailUrl);
         if (!final || final.origin !== new URL(item.detailUrl).origin || final.href !== item.detailUrl) {
           throw new Error("详情页跳转到其他地址");
@@ -122,7 +122,7 @@ export async function expandDetailImages(images, options = {}) {
       } catch (error) {
         item.detailUnresolved = true;
         failures.push({ number: item.order + 1, url: item.detailUrl, error: error?.message || "详情页读取失败" });
-        if (error?.status === 429 || error?.code === "rate-limited") stopped = true;
+        if (error?.status === 429 || ['rate-limited','browser-verification'].includes(error?.code)) stopped = true;
       }
       options.onProgress?.({ current: resolved + failures.length, total: pending.length });
     }

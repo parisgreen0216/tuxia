@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Narrow, explicitly invoked repair for three confirmed format-mismatch pages.
 // Preflight is read-only. --repair never resumes the full-book scheduler.
 const fs = require("node:fs/promises");

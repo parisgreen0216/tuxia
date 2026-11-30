@@ -1,3 +1,4 @@
+require('./test-isolation.cjs').install();
 // Live UI acceptance: run explicitly; never included in the offline unit-test suite.
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');

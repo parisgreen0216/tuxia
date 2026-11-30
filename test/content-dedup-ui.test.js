@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseHTML } from 'linkedom';
@@ -11,7 +12,7 @@ test('正式去重控件保留失败项，允许恢复重复项，过滤切换�
   let discarded=0;
   const items=[1,2,3,4].map(n=>({id:String(n),url:`https://example.test/${n}`,selected:true,order:n-1}));
   const queue=new ImageQueue(items);let hidden=null;
-  const ui={isBusy:()=>false,setBusy:()=>{},getEligibleCandidates:()=>queue.getAll().filter(i=>i.id!==hidden),getDownloadSelection:()=>queue.getSelected().filter(i=>i.id!==hidden),render:()=>queue.beforeRender?.(i=>i.id!==hidden)};
+  const ui={imageSource:url=>url,openPreview:()=>{},isBusy:()=>false,setBusy:()=>{},getEligibleCandidates:()=>queue.getAll().filter(i=>i.id!==hidden),getDownloadSelection:()=>queue.getSelected().filter(i=>i.id!==hidden),render:()=>queue.beforeRender?.(i=>i.id!==hidden)};
   window.tuxiaDesktop={onDownloadProgress:()=>{},prepareGalleryCache:async()=>({ok:true,cacheId:'batch',results:[{ok:true,url:items[0].url,sha256:'a'.repeat(64)},{ok:true,url:items[1].url,sha256:'a'.repeat(64)},{ok:true,url:items[2].url,sha256:'b'.repeat(64)},{ok:false}]}),discardGalleryCache:async()=>{discarded++;return{ok:true};},cancelGalleryCache:async()=>{}};
   createContentDedupUI(queue,ui,()=> 'https://example.test');
   await document.querySelector('#dedupStart').onclick();
@@ -30,7 +31,7 @@ test('撤销去重等待缓存清理时禁止交叉启动，完成后重新校�
  globalThis.window=dom.window;globalThis.document=dom.window.document;
  try {
   const items=[1,2].map(n=>({id:String(n),url:`https://example.test/${n}`,selected:true,order:n-1})),queue=new ImageQueue(items);
-  const ui={isBusy:()=>false,setBusy:()=>{},getEligibleCandidates:()=>queue.getAll(),getDownloadSelection:()=>queue.getSelected(),render:()=>queue.beforeRender?.(()=>true)};
+  const ui={imageSource:url=>url,openPreview:()=>{},isBusy:()=>false,setBusy:()=>{},getEligibleCandidates:()=>queue.getAll(),getDownloadSelection:()=>queue.getSelected(),render:()=>queue.beforeRender?.(()=>true)};
   let release,prepares=0;
   window.tuxiaDesktop={onDownloadProgress:()=>{},prepareGalleryCache:async()=>{prepares++;return{ok:true,cacheId:'batch',results:items.map(i=>({ok:true,url:i.url,sha256:'a'.repeat(64)}))};},discardGalleryCache:()=>new Promise(r=>release=r),cancelGalleryCache:async()=>{}};
   createContentDedupUI(queue,ui,()=> 'https://example.test');const start=document.querySelector('#dedupStart');await start.onclick();assert.equal(queue.getSelected().length,1);

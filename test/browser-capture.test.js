@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import { BrowserCaptureQueue, BrowserCaptureResolver } from "../src/renderer/browser-capture.js";
@@ -9,6 +10,19 @@ const context = (name, extra = {}) => ({
   srcURL: `https://example.test/${name}-thumb.jpg`,
   pageURL: "https://example.test/gallery",
   ...extra
+});
+
+test("浏览器尺寸探测保留各图片来源页，跨页采集不丢失Session及Referer上下文", () => {
+  const captures = new BrowserCaptureQueue();
+  captures.add(context("a", { pageURL: "https://example.test/album?page=1" }));
+  captures.add(context("b", { pageURL: "https://example.test/album?page=2" }));
+  assert.deepEqual(captures.probeRequests([
+    "https://example.test/a-thumb.jpg", "https://example.test/b-thumb.jpg", "https://example.test/new.jpg"
+  ], "https://example.test/current"), [
+    { url: "https://example.test/a-thumb.jpg", sourcePage: "https://example.test/album?page=1" },
+    { url: "https://example.test/b-thumb.jpg", sourcePage: "https://example.test/album?page=2" },
+    { url: "https://example.test/new.jpg", sourcePage: "https://example.test/current" }
+  ]);
 });
 
 test("图片右键按A/B/C顺序立即加入，再次右键B直接取消", () => {

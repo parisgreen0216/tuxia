@@ -1,3 +1,4 @@
+import './node-isolation-entry.cjs';
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,6 +14,7 @@ test("浏览器工具栏、加载状态和已选缩略图区正确更新", async
   globalThis.requestAnimationFrame = (callback) => callback();
   globalThis.ResizeObserver = undefined;
   const calls = [];
+  window.scrollTo = (x, y) => calls.push(["reposition", { x, y }]);
   const viewport = document.querySelector("#browserViewport");
   viewport.getBoundingClientRect = () => ({ x: 0, y: 191, width: 1280, height: 521 });
   const ui = createBrowserUI({
@@ -40,8 +42,9 @@ test("浏览器工具栏、加载状态和已选缩略图区正确更新", async
   assert.equal(document.querySelector("#browserForwardBtn").disabled, true);
   assert.equal(document.querySelector("#browserSelectedCount").textContent, "已选 3 张");
   assert.deepEqual([...document.querySelectorAll(".browser-capture-thumb span")].map((node) => node.textContent), ["01", "02", "03"]);
-  assert.equal(calls[0][0], "bounds");
-  assert.deepEqual(calls[0][1], { x: 0, y: 191, width: 1280, height: 521 });
+  assert.deepEqual(calls[0], ["reposition", { x: 0, y: 0 }]);
+  assert.equal(calls[1][0], "bounds");
+  assert.deepEqual(calls[1][1], { x: 0, y: 191, width: 1280, height: 521 });
 
   ui.setAssistState({ selectionActive: false, autoScroll: { active: false, maxSteps: 500 } });
   document.querySelector("#browserSelectBtn").click();
