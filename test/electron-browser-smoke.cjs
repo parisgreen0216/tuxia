@@ -12,6 +12,10 @@ const { DOMParser } = require("linkedom");
 const sharp = require("sharp");
 const reportArgument = process.argv.find((value) => value.startsWith("--report-path="));
 const reportPath = reportArgument ? reportArgument.slice("--report-path=".length) : null;
+const isolatedProfile=require('node:fs').mkdtempSync(path.join(os.tmpdir(),'tuxia-browser-profile-'));
+app.setPath('userData',isolatedProfile);app.setPath('sessionData',isolatedProfile);
+app.on('window-all-closed',()=>{});
+const testKeepAlive=setInterval(()=>{},1000);
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 
@@ -26,12 +30,15 @@ function pngHeader(width, height) {
 }
 
 async function run() {
+  let controller,edgeSampling=null;const edgeTrace=[];
   const waitFor = async (predicate, message, attempts = 200) => {
     for (let index = 0; index < attempts; index += 1) {
       if (await predicate()) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
-    throw new Error(message);
+    let diagnostic;
+    try{if(controller?.view&&!controller.view.webContents.isDestroyed())diagnostic=await controller.view.webContents.executeJavaScriptInIsolatedWorld(1001,[{code:"JSON.stringify({scrollY,innerHeight,height:document.documentElement.scrollHeight,hidden:document.hidden,focus:document.hasFocus(),state:globalThis.__tuxiaBoxSelectionV1?.snapshot?.(),frames:globalThis.__boxDiagnostics})"}]);}catch{}
+    throw new Error(`${message}；${diagnostic||'no view diagnostic'}`);
   };
   const webpFixture = await sharp({ create: { width: 48, height: 32, channels: 4, background: { r: 50, g: 120, b: 190, alpha: 1 } } })
     .webp({ lossless: true }).toBuffer();
@@ -159,7 +166,7 @@ async function run() {
   const sentSelections = [];
   const fullPageCaptures = [];
   const assistStates = [];
-  const controller = new BrowserModeController({
+  controller = new BrowserModeController({
     WebContentsView,
     session,
     hostWindow,
@@ -366,17 +373,19 @@ async function run() {
 
     const selectionCountBeforeCrossScreen = sentSelections.length;
     await controller.navigate(`${baseUrl}/tall-gallery`);
+    await controller.view.webContents.executeJavaScript("window.__boxDiagnostics={frames:0,moves:[],visibility:[]};const tick=()=>{window.__boxDiagnostics.frames++;requestAnimationFrame(tick)};requestAnimationFrame(tick);addEventListener('mousemove',e=>{window.__boxDiagnostics.moves.push({at:performance.now(),x:e.clientX,y:e.clientY,trusted:e.isTrusted});window.__boxDiagnostics.moves=window.__boxDiagnostics.moves.slice(-12)},true);document.addEventListener('visibilitychange',()=>window.__boxDiagnostics.visibility.push({at:performance.now(),hidden:document.hidden}));true");
+    edgeSampling=setInterval(()=>controller.view.webContents.executeJavaScriptInIsolatedWorld(1001,[{code:"JSON.stringify({at:performance.now(),scrollY,innerHeight,height:document.documentElement.scrollHeight,hidden:document.hidden,state:globalThis.__tuxiaBoxSelectionV1?.snapshot?.()})"}]).then(raw=>edgeTrace.push(JSON.parse(raw))).catch(()=>{}),250);
     await controller.view.webContents.executeJavaScript(`scrollTo(0,0)`);
     await controller.startSelection();
     await waitFor(
       () => controller.view.webContents.executeJavaScript(`Boolean(document.querySelector('[aria-label="图匣框选区域"]'))`),
       "跨屏框选覆盖层未出现"
     );
-    await controller.view.webContents.executeJavaScript(`(() => {
-      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
-      const fire=(type,x,y)=>overlay.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,button:0,clientX:x,clientY:y}));
-      fire('mousedown',10,100);fire('mousemove',750,innerHeight-2);
-    })()`);
+    hostWindow.show();hostWindow.focus();controller.view.webContents.focus();
+    const nativeEdgeMove=async(position)=>{const h=await controller.view.webContents.executeJavaScript('innerHeight');controller.view.webContents.sendInputEvent({type:'mouseMove',x:750,y:position==='bottom'?h-2:position==='top'?2:Math.floor(h/2),modifiers:['leftButtonDown']});};
+    controller.view.webContents.sendInputEvent({type:'mouseMove',x:10,y:100});
+    controller.view.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,x:10,y:100});
+    await nativeEdgeMove('bottom');
     await waitFor(
       () => controller.view.webContents.executeJavaScript(`scrollY > innerHeight * 3`),
       "鼠标停在底部时没有持续跨屏滚动", 600
@@ -397,28 +406,19 @@ async function run() {
       throw new Error(`跨屏框选文档坐标或选择框错误：${JSON.stringify(scrollingSnapshot)}`);
     }
 
-    await controller.view.webContents.executeJavaScript(`(() => {
-      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
-      overlay.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,button:0,clientX:750,clientY:innerHeight/2}));
-    })()`);
+    await nativeEdgeMove('center');
     const stoppedAtCenter = await controller.view.webContents.executeJavaScript(`scrollY`);
     await new Promise((resolve) => setTimeout(resolve, 220));
     const afterCenterWait = await controller.view.webContents.executeJavaScript(`scrollY`);
     if (Math.abs(afterCenterWait - stoppedAtCenter) > 2) throw new Error("鼠标离开边缘后框选滚动没有立即停止");
 
-    await controller.view.webContents.executeJavaScript(`(() => {
-      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
-      overlay.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,button:0,clientX:750,clientY:2}));
-    })()`);
+    await nativeEdgeMove('top');
     await waitFor(
       () => controller.view.webContents.executeJavaScript(`${afterCenterWait} - scrollY > 120`),
       "进入顶部触发区后没有向上滚动"
     );
 
-    await controller.view.webContents.executeJavaScript(`(() => {
-      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
-      overlay.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,button:0,clientX:750,clientY:innerHeight-2}));
-    })()`);
+    await nativeEdgeMove('bottom');
     await waitFor(
       () => controller.view.webContents.executeJavaScript(`scrollY > innerHeight * 20 && tallLazyAdded && document.images.length === 100`),
       "100张大图页没有持续框选超过20个viewport", 1400
@@ -435,10 +435,13 @@ async function run() {
       || Math.abs(expandedSnapshot.drawnHeight - expandedSnapshot.state.selection.height) > 1) {
       throw new Error(`滚动20屏后框选高度没有同步扩大：${JSON.stringify(expandedSnapshot)}`);
     }
-    await waitFor(
+    try { await waitFor(
       () => controller.view.webContents.executeJavaScript(`scrollY + innerHeight >= document.documentElement.scrollHeight - 2`),
       "100张大图页没有自动滚动到第100张附近", 1800
-    );
+    ); } catch(error) {
+      const actual=await controller.view.webContents.executeJavaScriptInIsolatedWorld(1001,[{code:"JSON.stringify({scrollY,innerHeight,scrollHeight:document.documentElement.scrollHeight,hidden:document.hidden,focus:document.hasFocus(),selection:globalThis.__tuxiaBoxSelectionV1?.snapshot?.()})"}]);
+      throw new Error(`${error.message}；${actual}`);
+    }
     const crossScreenAutoScrollY = await controller.view.webContents.executeJavaScript(`scrollY`);
     await new Promise((resolve) => setTimeout(resolve, 100));
     const bottomState = JSON.parse(await controller.view.webContents.executeJavaScriptInIsolatedWorld(1001, [{ code: `JSON.stringify((() => {
@@ -455,10 +458,9 @@ async function run() {
       || Math.abs(bottomState.drawnHeight - bottomState.state.selection.height) > 1) {
       throw new Error(`到达页面底部时框选状态错误：${JSON.stringify(bottomState)}`);
     }
-    await controller.view.webContents.executeJavaScript(`(() => {
-      const overlay=document.querySelector('[aria-label="图匣框选区域"]');
-      overlay.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0,clientX:750,clientY:innerHeight-2}));
-    })()`);
+    const nativePointer=await controller.view.webContents.executeJavaScript('window.__boxDiagnostics');
+    if(!nativePointer.moves.some(event=>event.trusted))throw Error('Native pointer evidence missing');
+    controller.view.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,x:750,y:await controller.view.webContents.executeJavaScript('innerHeight-2')});
     await waitFor(() => sentSelections.length === selectionCountBeforeCrossScreen + 1, "跨屏框选结果未返回");
     const crossScreenItems = sentSelections.at(-1).items;
     if (crossScreenItems.length !== 100
@@ -472,6 +474,7 @@ async function run() {
     }
 
     const selectionCountBeforeInnerRoot = sentSelections.length;
+    clearInterval(edgeSampling);edgeSampling=null;
     await controller.navigate(`${baseUrl}/scroll-container-gallery`);
     await controller.startSelection();
     await waitFor(
@@ -668,6 +671,7 @@ async function run() {
       fullPageLazyImages: lazyCapture.finished.items.length,
       fullPageEmptyImages: emptyCapture.finished.items.length,
       crossScreenSelected: crossScreenItems.length,
+      nativeCrossScreenPointer: nativePointer,
       crossScreenAutoScrollY: Math.round(crossScreenAutoScrollY),
       crossScreenSelectionHeightAt20Viewports: Math.round(expandedSnapshot.state.selection.height),
       crossScreenFinalSelectionHeight: Math.round(bottomState.state.selection.height),
@@ -688,6 +692,8 @@ async function run() {
     process.stdout.write(`${JSON.stringify(summary)}\n`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   } finally {
+    if(edgeSampling)clearInterval(edgeSampling);
+    if(reportPath&&edgeTrace.length)await fs.writeFile(`${reportPath}.edge-trace.json`,JSON.stringify(edgeTrace));
     controller.close();
     hostWindow.destroy();
     await fs.rm(outputDirectory, { recursive: true, force: true });
@@ -698,7 +704,8 @@ async function run() {
   }
 }
 
-app.whenReady().then(run).then(() => app.quit()).catch(async (error) => {
+app.whenReady().then(run).then(() => {clearInterval(testKeepAlive);app.quit();}).catch(async (error) => {
+  clearInterval(testKeepAlive);
   if (reportPath) await fs.writeFile(`${reportPath}.error`, error.stack || error.message, "utf8").catch(() => {});
   process.stderr.write(`${error.stack || error.message}\n`);
   await new Promise((resolve) => setTimeout(resolve, 200));

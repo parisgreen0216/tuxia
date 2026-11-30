@@ -7,7 +7,9 @@ function normalizePosition(value) {
   const page = Number(value?.page);
   const fraction = Number(value?.fraction);
   if (!Number.isInteger(chapter) || chapter < 0 || !Number.isInteger(page) || page < 0) throw new Error("阅读位置无效");
-  return { chapter, page, fraction: Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : 0,
+  const version = value?.version == null ? "original" : value.version;
+  if (version !== "original" && !/^[0-9a-f-]{36}$/i.test(version)) throw new Error("阅读版本无效");
+  return { chapter, page, version, fraction: Number.isFinite(fraction) ? Math.max(0, Math.min(1, fraction)) : 0,
     read: value?.read === true, updatedAt: new Date().toISOString() };
 }
 function createReaderProgressStore(userDataDirectory) {
@@ -27,7 +29,8 @@ function createReaderProgressStore(userDataDirectory) {
     const position = normalizePosition(value);
     writes = writes.catch(() => {}).then(async () => {
       const data = await read(root);
-      data.chapters[position.chapter] = position;
+      if (position.version === "original") data.chapters[position.chapter] = position;
+      else { data.variants ??= {}; data.variants[`${position.chapter}:${position.version}`] = position; }
       data.recent = position;
       await fs.mkdir(directory, { recursive: true });
       const destination = fileFor(root);

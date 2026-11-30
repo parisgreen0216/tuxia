@@ -5,9 +5,12 @@ const os = require('node:os');
 const path = require('node:path');
 const sharp = require('sharp');
 const {app,BrowserWindow,ipcMain}=require('electron');
+const isolatedProfile=require('node:fs').mkdtempSync(path.join(os.tmpdir(),'tuxia-gallery-profile-'));
+app.setPath('userData',isolatedProfile);app.setPath('sessionData',isolatedProfile);
 const {PageFetcher}=require('../src/main/page-fetcher.cjs');
 const {ImageProbeService}=require('../src/main/image-probe.cjs');
 const {DownloadManager}=require('../src/main/download-manager.cjs');
+const {GalleryTaskService}=require('../src/main/gallery-task-service.cjs');
 const reportArgument=process.argv.find(value=>value.startsWith('--report-path='));
 const reportPath=reportArgument?.slice('--report-path='.length);
 
@@ -61,14 +64,17 @@ async function run(){
   let downloadItems;
   let pasteCalls=0;
   try{
-    const probe=new ImageProbeService({onProgress:progress=>window?.webContents.send('images:probe-progress',progress)});
+    const probe=new ImageProbeService({onProgress:progress=>{ if(window && !window.isDestroyed()) window.webContents.send('images:probe-progress',progress); }});
     const manager=new DownloadManager({concurrency:2,maxAttempts:2});
+    const galleryTasks=new GalleryTaskService({onProgress:p=>window?.webContents.send('downloads:progress',p)});
     const directory=()=>({ok:true,directory:root,available:true,nextNumber:1,hasNonstandardFiles:false});
     const handlers={
       'app:version':()=>require('../package.json').version,
       'editing:paste':()=>{pasteCalls++;window.webContents.insertText(url);},
       'pages:fetch-html':(_event,payload)=>fetcher.fetchHtml(payload.url),
       'images:probe':(_event,payload)=>probe.probeBatch(payload.requests,payload.requestId),
+      'gallery-download:list':async(_event,payload)=>({ok:true,tasks:await galleryTasks.list(root,payload.galleryUrl)}),
+      'gallery-download:start':async(_event,payload)=>{ downloadItems=payload.items; downloadResult=await galleryTasks.start({...payload,directory:root,webpSaveMode:'jpg'}); return downloadResult; },
       'folders:get-current':directory,
       'downloads:start':async(_event,payload)=>{
         downloadItems=payload.items;

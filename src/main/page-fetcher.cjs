@@ -135,12 +135,20 @@ class PageFetcher {
         if (timedOut || error?.name === "AbortError") {
           throw new PageFetchError("请求超时，请稍后重试", "request-timeout");
         }
-        throw new PageFetchError("无法连接网站，请检查网址或网络", "connection-failed", { cause: error });
+        throw new PageFetchError("网络连接失败，请检查当前网络或代理设置后重试", "connection-failed", { cause: error });
       }
 
-      const finalUrl = parseHttpUrl(response.url || requestedUrl.href).href;
+      const finalUrl = parseHttpUrl(response.finalUrl || response.url || requestedUrl.href).href;
       if (!response.ok) {
         controller.abort();
+        if (response.status === 404) throw new PageFetchError("网页不存在或地址已经失效，请检查网址", "page-not-found", { status: 404 });
+        if (response.status === 429) throw new PageFetchError("网站请求过于频繁，已暂停读取，请稍后再试", "rate-limited", { status: 429 });
+        if (response.status === 403) {
+          const cloudflare = /cloudflare/i.test(response.headers.get("server") || "") || Boolean(response.headers.get("cf-ray"));
+          throw new PageFetchError(cloudflare
+            ? "网站要求浏览器验证，普通抓取未能读取内容；可尝试图匣内置浏览器模式"
+            : "网站拒绝了本次网页请求（HTTP 403），可尝试图匣内置浏览器模式", cloudflare ? "browser-verification" : "http-forbidden", { status: 403 });
+        }
         throw new PageFetchError(`网站返回 HTTP ${response.status}`, "http-error", { status: response.status });
       }
 
@@ -161,6 +169,11 @@ class PageFetcher {
         throw new PageFetchError("该网址不是可解析的网页。", "not-html");
       }
       const decoded = decodeHtml(buffer, contentType);
+      const challengeMarkup = /(?:id=["']challenge-form["']|_cf_chl_opt|\/cdn-cgi\/challenge-platform\/)/i.test(decoded.html);
+      const cloudflareTitle = /<title>\s*(?:Just a moment|Attention Required)/i.test(decoded.html);
+      if (challengeMarkup || (cloudflareTitle && (/cloudflare/i.test(response.headers.get("server") || "") || response.headers.has("cf-ray")))) {
+        throw new PageFetchError("网站要求浏览器验证，普通抓取未能读取内容；可尝试图匣内置浏览器模式", "browser-verification", { status: response.status });
+      }
       return {
         ok: true,
         html: decoded.html,

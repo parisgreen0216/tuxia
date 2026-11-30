@@ -1,6 +1,6 @@
 const api = window.tuxiaDesktop;
 
-export function createReaderUI() {
+export function createReaderUI({ onInspect = () => {} } = {}) {
   const el = (id) => document.getElementById(id);
   let catalog = null;
   let chapter = null;
@@ -11,6 +11,7 @@ export function createReaderUI() {
   let widthFrame = null;
   let read = false;
   let opening = false;
+  let inspectorPosition = null;
   const rows = [];
 
   const check = (result) => {
@@ -35,7 +36,7 @@ export function createReaderUI() {
     }
     const rect = rows[page].getBoundingClientRect();
     const fraction = Math.max(0, Math.min(1, (anchor - rect.top) / Math.max(1, rect.height)));
-    return { chapter: chapter.order, page, fraction, read };
+    return { chapter: chapter.order, page, fraction, read, version: chapter.version ?? "original" };
   };
   const updateCounter = () => {
     const current = position();
@@ -49,7 +50,8 @@ export function createReaderUI() {
     try {
       const saved = check(await api.saveReaderProgress(current)).position;
       if (catalog) {
-        catalog.progress.chapters[current.chapter] = saved;
+        if (saved.version === "original") catalog.progress.chapters[current.chapter] = saved;
+        else { catalog.progress.variants ??= {}; catalog.progress.variants[`${current.chapter}:${saved.version}`] = saved; }
         catalog.progress.recent = saved;
       }
     } catch (error) { console.error("[reader-progress]", error); }
@@ -62,7 +64,7 @@ export function createReaderUI() {
       scrollFrame = null;
       updateCounter();
       const last = rows.at(-1);
-      if (!read && last && last.getBoundingClientRect().bottom <= window.innerHeight + 4 && el("readerEnd").getBoundingClientRect().top <= window.innerHeight) read = true;
+      if (!read && window.scrollY > 0 && last && last.getBoundingClientRect().bottom <= window.innerHeight + 4 && el("readerEnd").getBoundingClientRect().top <= window.innerHeight) read = true;
       scheduleSave();
     });
   };
@@ -70,7 +72,7 @@ export function createReaderUI() {
   window.addEventListener("beforeunload", () => {
     if (chapter) { clearTimeout(saveTimer); void save(); }
   });
-  api.onReaderClosing(() => api.sendReaderClosingPosition(position()));
+  api.onReaderClosing(() => api.sendReaderClosingPosition(inspectorPosition ?? position()));
 
   const releasePages = async () => {
     clearTimeout(saveTimer);
@@ -96,17 +98,18 @@ export function createReaderUI() {
     el("readerRecent").textContent = recent && catalog.chapters[recent.chapter]
       ? `最近阅读：${catalog.chapters[recent.chapter].name} · 第 ${recent.page + 1} 页` : "尚未开始阅读";
     el("readerContinueBtn").classList.toggle("hidden", !recent || !catalog.chapters[recent.chapter]);
+    el("readerInspectBtn").classList.toggle("hidden", !catalog.hasDownloadTask);
     el("readerSummary").classList.remove("hidden");
     const list = el("readerChapterList");
     list.replaceChildren();
     for (const item of catalog.chapters) {
-      const progress = catalog.progress.chapters[item.order];
+      const progress = item.activeVersion === "original" ? catalog.progress.chapters[item.order] : catalog.progress.variants?.[`${item.order}:${item.activeVersion}`];
       const button = document.createElement("button");
       button.type = "button";
       button.className = "reader-chapter-row";
       const number = document.createElement("span"); number.textContent = String(item.order + 1).padStart(3, "0");
       const name = document.createElement("strong"); name.textContent = item.name;
-      const pages = document.createElement("span"); pages.textContent = `${item.pageCount} 页`;
+      const pages = document.createElement("span"); pages.textContent = `${item.activeVersion === "original" ? item.pageCount : item.variants.find((v) => v.id === item.activeVersion)?.count ?? item.pageCount} 页${item.activeVersion !== "original" ? " · 替代版" : ""}`;
       const status = document.createElement("span"); status.textContent = progress?.read ? "已读" : progress ? "阅读中" : "未读";
       button.append(number, name, pages, status);
       button.addEventListener("click", () => openChapter(item.order));
@@ -114,15 +117,18 @@ export function createReaderUI() {
     }
     message(catalog.warnings?.length ? catalog.warnings.join("；") : "点击章节开始纵向阅读。阅读进度只保存在图匣应用数据中。");
   };
-  const openChapter = async (order) => {
+  const openChapter = async (order, versionId = null) => {
     if (opening || !catalog?.chapters[order]) return;
     opening = true;
     message(`正在打开：${catalog.chapters[order].name}…`);
     try {
       if (chapter) await releasePages();
-      const result = check(await api.openReaderChapter(order));
+      const result = check(await api.openReaderChapter(order, versionId));
       chapter = result.chapter;
-      const saved = catalog.progress.chapters[order];
+      const saved = chapter.version === "original" ? catalog.progress.chapters[order] : catalog.progress.variants?.[`${order}:${chapter.version}`];
+      const versionSelect = el("readerVersion"); versionSelect.replaceChildren();
+      for (const version of chapter.versions) { const option = document.createElement("option"); option.value = version.id; option.textContent = version.title; versionSelect.append(option); }
+      versionSelect.value = chapter.version;
       read = saved?.read === true;
       el("readerCurrentWork").textContent = catalog.title;
       el("readerCurrentChapter").textContent = chapter.chapter;
@@ -138,22 +144,34 @@ export function createReaderUI() {
         const row = document.createElement("div");
         row.className = "reader-page-item";
         row.dataset.page = String(page.index + 1);
+        if (page.missing) row.classList.add("reader-page-missing");
         if (page.width && page.height) row.style.aspectRatio = `${page.width} / ${page.height}`;
         else row.classList.add("reader-page-unknown");
         const image = document.createElement("img");
         image.alt = `${chapter.chapter} 第${page.index + 1}页`;
         image.decoding = "async";
-        image.dataset.url = page.url;
-        image.onload = () => { row.classList.add("loaded"); row.classList.remove("failed"); };
+        image.dataset.url = page.missing ? page.referenceUrl || "" : page.url;
+        image.onload = () => { row.classList.add("loaded"); row.classList.remove("failed"); onScroll(); };
         image.onerror = () => { if (image.hasAttribute("src")) { row.classList.add("failed"); row.querySelector("span").textContent = `第 ${page.index + 1} 页无法显示：${page.name}`; } };
-        const notice = document.createElement("span"); notice.textContent = `第 ${page.index + 1} 页加载中`;
+        const notice = document.createElement("span"); notice.textContent = page.missing
+          ? `第 ${page.number} 页缺失：${page.reason}${page.referenceUrl ? " · 残缺版本仅供阅读" : ""}`
+          : `第 ${page.index + 1} 页加载中`;
         row.append(image, notice);
+        if (page.missing) {
+          const inspect = document.createElement("button");
+          inspect.type = "button";
+          inspect.className = "btn ghost compact reader-inspect-page";
+          inspect.textContent = "查看缺页详情";
+          inspect.addEventListener("click", () => { inspectorPosition = position(); onInspect({ source: "reader", order: chapter.taskOrder, number: page.number }); });
+          row.append(inspect);
+        }
         rows.push(row);
         container.append(row);
       }
       observer = new IntersectionObserver((entries) => {
         for (const entry of entries) {
           const image = entry.target.querySelector("img");
+          if (!image?.dataset.url) continue;
           if (entry.isIntersecting) {
             if (!image.hasAttribute("src")) image.src = image.dataset.url;
           } else if (image.hasAttribute("src")) {
@@ -170,6 +188,7 @@ export function createReaderUI() {
         const rect = rows[pageIndex]?.getBoundingClientRect();
         if (rect) window.scrollTo(0, Math.max(0, window.scrollY + rect.top + fraction * rect.height - 90));
         updateCounter();
+        onScroll();
       }));
     } catch (error) {
       showError(error);
@@ -214,7 +233,23 @@ export function createReaderUI() {
       renderCatalog();
     } catch (error) { showError(error); }
   });
-  el("readerContinueBtn").addEventListener("click", () => openChapter(catalog.progress.recent.chapter));
+  el("readerContinueBtn").addEventListener("click", () => openChapter(catalog.progress.recent.chapter, catalog.progress.recent.version ?? "original"));
+  el("readerExportBtn").addEventListener("click", async () => {
+    try {
+      const prepared = check(await api.prepareReaderExport(el("readerExportReferences").checked));
+      if (prepared.canceled) return;
+      if (!window.confirm(`将 ${prepared.chapters} 章导出为新副本：\n${prepared.destination}\n原漫画文件不会修改。是否开始？`)) return;
+      const result = check(await api.startReaderExport());
+      el("readerExportStatus").textContent = `导出：${result.export.chaptersDone}/${result.export.chaptersTotal} 章`;
+    } catch (error) { el("readerExportStatus").textContent = error.message; }
+  });
+  el("readerExportPauseBtn").addEventListener("click", async () => { try { const result = check(await api.pauseReaderExport()); el("readerExportStatus").textContent = `已暂停：${result.export.chaptersDone}/${result.export.chaptersTotal} 章`; } catch (error) { el("readerExportStatus").textContent = error.message; } });
+  el("readerExportResumeBtn").addEventListener("click", async () => { try { const result = check(await api.resumeReaderExport()); el("readerExportStatus").textContent = `已继续：${result.export.chaptersDone}/${result.export.chaptersTotal} 章`; } catch (error) { el("readerExportStatus").textContent = error.message; } });
+  setInterval(async () => { if (!catalog || el("readerCatalogWorkspace").classList.contains("hidden")) return;
+    try { const result = check(await api.getReaderExport()); if (result.export.status !== "idle") el("readerExportStatus").textContent = `导出 ${result.export.status}：${result.export.chaptersDone}/${result.export.chaptersTotal} 章${result.export.error ? ` · ${result.export.error}` : ""}`; } catch { /* Window may be closing. */ }
+  }, 1500);
+  el("readerVersion").addEventListener("change", () => { if (chapter) void openChapter(chapter.order, el("readerVersion").value); });
+  el("readerInspectBtn").addEventListener("click", () => { inspectorPosition = null; onInspect({ source: "reader" }); });
   el("readerBackBtn").addEventListener("click", returnCatalog);
   el("readerEndCatalogBtn").addEventListener("click", returnCatalog);
   el("readerPreviousBtn").addEventListener("click", () => changeChapter(-1));
@@ -238,7 +273,8 @@ export function createReaderUI() {
     if (widthFrame) cancelAnimationFrame(widthFrame);
     if (current && rows[current.page]) widthFrame = requestAnimationFrame(() => {
       widthFrame = null;
-      const rect = rows[current.page].getBoundingClientRect();
+      const rect = rows[current.page]?.getBoundingClientRect();
+      if (!rect) return;
       const anchor = Math.min(window.innerHeight * .35, 280);
       window.scrollTo(0, Math.max(0, window.scrollY + rect.top + current.fraction * rect.height - anchor));
     });
@@ -248,5 +284,23 @@ export function createReaderUI() {
     clearTimeout(widthTimer);
     widthTimer = setTimeout(() => api.setReaderWidth(Number(event.target.value)), 350);
   });
-  return { openChapter, returnCatalog, goHome };
+  const suspendForInspector = () => {
+    inspectorPosition = chapter ? position() : null;
+    clearTimeout(saveTimer);
+    if (inspectorPosition) void api.saveReaderProgress(inspectorPosition);
+    el("readerPageWorkspace").classList.add("hidden");
+    el("readerCatalogWorkspace").classList.add("hidden");
+    document.body.classList.remove("reader-reading");
+  };
+  const restoreFromInspector = () => {
+    setScreen(chapter ? "page" : "catalog");
+    if (inspectorPosition && rows[inspectorPosition.page]) requestAnimationFrame(() => requestAnimationFrame(() => {
+      const rect = rows[inspectorPosition.page]?.getBoundingClientRect();
+      if (!rect) return;
+      const anchor = Math.min(window.innerHeight * .35, 280);
+      window.scrollTo(0, Math.max(0, window.scrollY + rect.top + inspectorPosition.fraction * rect.height - anchor));
+      inspectorPosition = null;
+    }));
+  };
+  return { openChapter, returnCatalog, goHome, suspendForInspector, restoreFromInspector };
 }

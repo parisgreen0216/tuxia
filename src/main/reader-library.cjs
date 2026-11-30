@@ -27,17 +27,17 @@ async function imageNames(directory) {
   const entries = await fs.readdir(directory, { withFileTypes: true });
   return entries.filter((entry) => entry.isFile() && isImage(entry.name)).map((entry) => entry.name).sort(imageOrder);
 }
-async function scanLibrary(selectedDirectory) {
+async function scanLibrary(selectedDirectory, { includeEmptyNames = new Set() } = {}) {
   const root = await fs.realpath(selectedDirectory);
   const rootStat = await fs.stat(root);
   if (!rootStat.isDirectory()) throw new Error("请选择漫画文件夹");
   const entries = await fs.readdir(root, { withFileTypes: true });
   const chapters = [];
   const warnings = [];
-  for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => chapterOrder(a.name, b.name))) {
+  for (const entry of entries.filter((item) => item.isDirectory() && !item.name.startsWith(".tuxia-")).sort((a, b) => chapterOrder(a.name, b.name))) {
     const directory = path.join(root, entry.name);
     const names = await imageNames(directory);
-    if (names.length) chapters.push({ name: entry.name, directory, pageCount: names.length });
+    if (names.length || includeEmptyNames.has(entry.name)) chapters.push({ name: entry.name, directory, pageCount: names.length });
     else warnings.push(`空章节或没有支持的图片：${entry.name}`);
   }
   const rootImages = await imageNames(root);

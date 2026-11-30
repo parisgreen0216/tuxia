@@ -5,7 +5,10 @@ const path = require("node:path");
 const sharp = require("sharp");
 const reportPath = process.argv.find((value) => value.startsWith("--report-path="))?.slice("--report-path=".length);
 const { app, BrowserWindow, ipcMain, protocol, session } = require("electron");
+const isolatedProfile=require('node:fs').mkdtempSync(path.join(os.tmpdir(),'tuxia-reader-profile-'));
+app.setPath('userData',isolatedProfile);app.setPath('sessionData',isolatedProfile);
 const { ReaderService } = require("../src/main/reader-service.cjs");
+const {setWindowFullscreen,fullscreenState}=require('../src/main/window-fullscreen.cjs');
 const { createReaderProgressStore } = require("../src/main/reader-progress.cjs");
 
 protocol.registerSchemesAsPrivileged([{ scheme: "tuxia-reader", privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
@@ -17,7 +20,7 @@ async function waitUntil(window, condition) {
     if (await window.webContents.executeJavaScript(condition)) return;
     await delay(50);
   }
-  const state = await window.webContents.executeJavaScript(`({image:document.querySelector('.reader-page-item img')?.getAttribute('src'),naturalWidth:document.querySelector('.reader-page-item img')?.naturalWidth,complete:document.querySelector('.reader-page-item img')?.complete,error:document.querySelector('.reader-page-error')?.textContent})`);
+  const state = await window.webContents.executeJavaScript(`({image:document.querySelector('.reader-page-item img')?.getAttribute('src'),naturalWidth:document.querySelector('.reader-page-item img')?.naturalWidth,complete:document.querySelector('.reader-page-item img')?.complete,error:document.querySelector('.reader-page-error')?.textContent,scrollY,innerWidth,innerHeight,height:document.documentElement.scrollHeight,endTop:document.querySelector('#readerEnd')?.getBoundingClientRect().top,hidden:document.hidden,focused:document.hasFocus()})`);
   throw new Error(`阅读界面未达到预期：${condition}；${JSON.stringify(state)}`);
 }
 
@@ -50,8 +53,9 @@ async function main() {
       "reader:save-progress": async (_event, value) => ({ ok: true, position: await service.saveProgress(value) }),
       "reader:get-width": () => readerWidth,
       "reader:set-width": (_event, value) => { readerWidth = value; return value; },
-      "reader:get-fullscreen": () => window.isFullScreen(),
-      "reader:set-fullscreen": (_event, value) => { window.setFullScreen(value); return window.isFullScreen(); },
+      "reader:get-fullscreen": () => fullscreenState(window),
+      "reader:export-status": () => ({ ok:true, export:{status:'idle'} }),
+      "reader:set-fullscreen": (_event, value) => setWindowFullscreen(window,value),
       "folders:get-current": () => ({ ok: true, directory: null, available: false, nextNumber: 1 }),
       "preferences:get-thumbnail-size": () => "small",
       "preferences:get-webp-save-mode": () => "jpg",
@@ -65,6 +69,10 @@ async function main() {
     window.webContents.on("console-message", (_event, level, message) => { if (level >= 3) errors.push(message); });
     await window.loadFile(path.join(__dirname, "../index.html"));
     const evaluate = (script) => window.webContents.executeJavaScript(script);
+    const layoutFrames = async () => {
+      window.show();window.focus();
+      await Promise.race([evaluate("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))"),delay(10000).then(()=>{throw new Error('阅读器前台布局帧等待超时');})]);
+    };
     await waitUntil(window, `document.querySelector('#appVersion').textContent === 'v${require("../package.json").version}'`);
     await evaluate("document.querySelector('#readerEntryBtn').click()");
     await evaluate("document.querySelector('#readerChooseBtn').click()");
@@ -73,14 +81,15 @@ async function main() {
     await evaluate("document.querySelector('.reader-chapter-row').click()");
     await waitUntil(window, "document.querySelectorAll('.reader-page-item').length === 3");
     await waitUntil(window, "document.querySelector('.reader-page-item img').naturalWidth === 400");
+    await layoutFrames();
     assert.equal(await evaluate("document.querySelector('#readerCurrentChapter').textContent"), "第2話");
     assert.equal(await evaluate("document.querySelector('#readerEndPreviousBtn').classList.contains('hidden')"), true);
     await evaluate("document.querySelector('#readerWidth').value = 1150; document.querySelector('#readerWidth').dispatchEvent(new Event('input'))");
     assert.equal(await evaluate("document.querySelector('#readerWidthValue').textContent"), "1150px");
-    await delay(100);
-    await evaluate("window.scrollTo(0, document.body.scrollHeight)");
-    await waitUntil(window, "window.scrollY > 1000");
-    await delay(900);
+    await layoutFrames();
+    await evaluate("window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'})");
+    await waitUntil(window, "window.scrollY > 1000 && document.querySelector('#readerEnd').getBoundingClientRect().top <= window.innerHeight");
+    for (let attempt = 0; attempt < 30 && !(await service.catalog()).progress.chapters[0]?.read; attempt += 1) await delay(100);
     assert.equal((await service.catalog()).progress.chapters[0].read, true);
     await evaluate("document.querySelector('#readerEndNextBtn').click()");
     await waitUntil(window, "document.querySelector('#readerCurrentChapter').textContent === '第10話'");
@@ -90,11 +99,12 @@ async function main() {
     assert.match(await evaluate("document.querySelector('#readerRecent').textContent"), /第10話/);
     await evaluate("document.querySelector('#readerContinueBtn').click()");
     await waitUntil(window, "document.querySelector('#readerCurrentChapter').textContent === '第10話'");
+    const originalBounds=window.getBounds();
     await evaluate("document.querySelector('#readerFullscreenBtn').click()");
     await waitUntil(window, "window.innerWidth > 1100");
     assert.equal(window.isFullScreen(), true);
     await evaluate("document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}))");
-    await waitUntil(window, "window.innerWidth <= 1100");
+    await waitUntil(window, `window.innerWidth <= ${originalBounds.width}`);
     assert.equal(window.isFullScreen(), false);
     const closingPosition = new Promise((resolve) => ipcMain.once("reader:closing-position", (_event, value) => resolve(value)));
     window.webContents.send("reader:request-close-position");

@@ -13,3 +13,14 @@ export async function fetchPageHtml(url) {
   }
   return result;
 }
+
+export async function fetch8sePageHtml(url) {
+  const result = await desktopApi().fetch8sePageHtml(url);
+  if (!result?.ok) {
+    const error = new Error(result?.error?.message || "相册页面读取失败");
+    error.code = result?.error?.code || "read-failed";
+    error.status = result?.error?.status;
+    throw error;
+  }
+  return result;
+}

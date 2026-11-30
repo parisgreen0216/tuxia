@@ -10,6 +10,12 @@ import {
 
 const file = (name) => ({ name, isFile: () => true });
 
+test("任务元数据不触发非标准图片提示，其他文件仍提示", () => {
+  const result = inspectDirectoryEntries([file("001.jpg"), file(".tuxia-gallery-task.json"), file(".tuxia-gallery-task-12345678-1234-1234-1234-123456789abc.json"), file("说明.txt")]);
+  assert.equal(result.nextNumber, 2);
+  assert.deepEqual(result.nonstandardFiles, ["说明.txt"]);
+});
+
 test("空目录从 001 开始", () => {
   assert.equal(inspectDirectoryEntries([]).nextNumber, 1);
   assert.equal(formatNumber(1), "001");

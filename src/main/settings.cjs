@@ -34,13 +34,19 @@ function normalizeScrollSettings(value = {}) {
 function createSettingsStore(userDataDirectory, fsPromises = fs) {
   const settingsPath = path.join(userDataDirectory, "settings.json");
 
+  function emptySettings() {
+    return { lastDownloadDirectory: null, hasChosenDownloadDirectory: false, thumbnailSize: "small", scrollSettings: normalizeScrollSettings(), webpSaveMode: "jpg", readerWidth: 900 };
+  }
+
   async function read() {
     try {
       const value = JSON.parse(await fsPromises.readFile(settingsPath, "utf8"));
+      const hasChosenDownloadDirectory = value.hasChosenDownloadDirectory === true
+        && typeof value.lastDownloadDirectory === "string"
+        && value.lastDownloadDirectory.trim().length > 0;
       return {
-        lastDownloadDirectory: typeof value.lastDownloadDirectory === "string"
-          ? value.lastDownloadDirectory
-          : null,
+        lastDownloadDirectory: hasChosenDownloadDirectory ? value.lastDownloadDirectory : null,
+        hasChosenDownloadDirectory,
         thumbnailSize: normalizeThumbnailSize(value.thumbnailSize),
         scrollSettings: normalizeScrollSettings(value.scrollSettings),
         webpSaveMode: normalizeWebpSaveMode(value.webpSaveMode),
@@ -48,7 +54,7 @@ function createSettingsStore(userDataDirectory, fsPromises = fs) {
       };
     } catch (error) {
       if (error.code === "ENOENT" || error.name === "SyntaxError") {
-        return { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: normalizeScrollSettings(), webpSaveMode: "jpg", readerWidth: 900 };
+        return emptySettings();
       }
       throw error;
     }

@@ -1,4 +1,6 @@
 import { analyzeGalleryPage, normalizeGalleryTitle } from "./gallery-detector.js";
+import { expandDetailImages } from "./gallery-detail.js";
+import { analyze8sePage, extract8seDetailCandidates, is8seListingUrl } from "./gallery-8se.js";
 
 export const MAX_GALLERY_PAGES = 30;
 export const MAX_GALLERY_IMAGES = 1500;
@@ -14,10 +16,15 @@ export async function collectGallery(firstPage, options = {}) {
   const parser = options.parser;
   const maxPages = Math.min(MAX_GALLERY_PAGES, options.maxPages ?? MAX_GALLERY_PAGES);
   const maxImages = Math.min(MAX_GALLERY_IMAGES, options.maxImages ?? MAX_GALLERY_IMAGES);
-  const first = analyzeGalleryPage(firstPage.html, firstPage.finalUrl, { parser, pageNumber: 1 });
+  const special = is8seListingUrl(firstPage.finalUrl);
+  const analyze = special ? analyze8sePage : analyzeGalleryPage;
+  const first = analyze(firstPage.html, firstPage.finalUrl, { parser });
+  const initialNumber = first.inferredPageNumber ?? first.pageNumber ?? 1;
+  first.pageNumber = initialNumber;
   const origin = new URL(firstPage.finalUrl).origin;
-  const discovered = new Map([[1, firstPage.finalUrl]]);
-  const pages = new Map([[1, first]]);
+  const canonical = (value) => { const url = new URL(value); url.hash = ""; return url.href; };
+  const discovered = new Map([[initialNumber, canonical(firstPage.finalUrl)]]);
+  const pages = new Map([[initialNumber, first]]);
   const failures = [];
   const warnings = [];
   let declaredPages = first.declaredPages ?? 1;
@@ -36,7 +43,7 @@ export async function collectGallery(firstPage, options = {}) {
         overLimit = true;
         continue;
       }
-      if (!discovered.has(link.number)) discovered.set(link.number, link.url);
+      if (!discovered.has(link.number)) discovered.set(link.number, canonical(link.url));
     }
     if (page.declaredPages) declaredPages = Math.max(declaredPages, page.declaredPages);
     if (page.declaredImages) declaredImages = Math.max(declaredImages ?? 0, page.declaredImages);
@@ -44,7 +51,7 @@ export async function collectGallery(firstPage, options = {}) {
   };
   discover(first);
 
-  const processed = new Set([1]);
+  const processed = new Set([initialNumber]);
   while (processed.size < maxPages) {
     const number = [...discovered.keys()].filter((candidate) => !processed.has(candidate)).sort((a, b) => a - b)[0];
     if (!number) break;
@@ -53,11 +60,12 @@ export async function collectGallery(firstPage, options = {}) {
     options.onProgress?.({ current: number, total: Math.max(declaredPages, ...discovered.keys()) });
     try {
       const response = await fetchPage(url);
-      if (response.finalUrl === firstPage.finalUrl || [...pages.values()].some((existing) => existing.pageUrl === response.finalUrl)) {
+      if ([...pages.values()].some((existing) => canonical(existing.pageUrl) === canonical(response.finalUrl))) {
         throw new Error("分页跳回已经读取的页面");
       }
-      const page = analyzeGalleryPage(response.html, response.finalUrl, { parser, pageNumber: number });
-      if (new URL(response.finalUrl).origin !== origin || !sameArticleTitle(first.title, page.title)) {
+      const page = analyze(response.html, response.finalUrl, { parser, pageNumber: number });
+      if (page.inferredPageNumber && page.inferredPageNumber !== number) throw new Error("网页返回的页码与导航链接不一致");
+      if (new URL(response.finalUrl).origin !== origin || !sameArticleTitle(first.fullTitle || first.title, page.fullTitle || page.title)) {
         throw new Error("分页跳到了另一篇文章或其他网站");
       }
       if (!page.images.length) throw new Error("该分页没有可识别的正文图片");
@@ -94,6 +102,19 @@ export async function collectGallery(firstPage, options = {}) {
     });
   }
   const truncated = orderedPages.reduce((count, [, page]) => count + page.images.length, 0) > maxImages;
+  const details = await expandDetailImages(images, {
+    fetchPage, parser, maxDetails: options.maxDetails, concurrency: special ? 1 : 3,
+    probeCandidates: special ? null : options.probeDetails,
+    extractCandidates: special ? (html, detailUrl, item, selectedParser) =>
+      extract8seDetailCandidates(html, detailUrl, item.candidates[0].url, selectedParser) : undefined,
+    onProgress: (progress) => options.onDetailProgress?.(progress)
+  });
+  if (details.attempted) {
+    if (details.failures.length) warnings.push(`${details.failures.length} 张图片的详情页未能取得较大版本，已保留缩略图并标记待核对`);
+    else warnings.push(special
+      ? `已从 ${details.resolved} 个图片详情页取得明确的大图候选；尺寸以网页声明和实际下载校验为准，不保证网站没有隐藏的更大版本`
+      : `已从 ${details.resolved} 个图片详情页取得明确的大图候选；抽查尺寸通过，逐张下载时继续校验，不能保证网站没有隐藏的更大版本`);
+  }
   if (truncated) {
     warnings.push(`图片数量超过 ${maxImages} 张安全上限，结果不完整`);
   }
@@ -104,7 +125,7 @@ export async function collectGallery(firstPage, options = {}) {
     warnings.push(`网页标称 ${declaredImages} 张，当前识别 ${images.length} 张，请人工核对`);
   }
   if (externalResources) warnings.push("页面还包含外部下载入口；当前队列仅为网页展示/预览图片，外部资源可能提供更高分辨率，未自动读取压缩包");
-  const complete = failures.length === 0 && !overLimit && expectedPageCount <= maxPages
+  const complete = failures.length === 0 && details.failures.length === 0 && !overLimit && expectedPageCount <= maxPages
     && !truncated && (!declaredImages || declaredImages === images.length);
   return {
     title: first.title, images, pages: orderedPages.map(([number, page]) => ({
@@ -112,6 +133,8 @@ export async function collectGallery(firstPage, options = {}) {
     })),
     expectedPageCount, declaredImages, externalResources,
     confidence: orderedPages.every(([, page]) => page.confidence === "high") ? "high" : "uncertain",
-    complete, failures, warnings: [...new Set(warnings)], duplicateSources
+    complete, failures: [...failures, ...details.failures], warnings: [...new Set(warnings)], duplicateSources,
+    detailPages: details.attempted ? details.resolved : 0,
+    requiresVerifiedDetails: special
   };
 }

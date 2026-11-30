@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https: tuxia-reader:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: http: https: tuxia-reader: tuxia-inspector:; connect-src 'none'; object-src 'none'; base-uri 'self'" />
   <title>图匣 · Page Image Folders</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>" />
+  <link rel="icon" type="image/png" href="assets/tuxia-mark.png" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -13,17 +13,15 @@
     <!-- Header -->
     <header class="header">
       <button class="logo" id="homeBrandBtn" type="button" aria-label="返回图匣首页" title="返回图匣首页">
-        <span class="logo-icon">📦</span>
-        <span class="logo-text">图匣</span>
+        <img class="logo-icon" src="assets/tuxia-mark.png" alt="" />
       </button>
-    <div class="header-right">图匣 <span id="appVersion">v0.8.0</span> · 网页图片整理</div>
+      <div class="save-bar">
+        <span class="save-label">保存到</span>
+        <span class="save-path" id="saveDirectory">尚未选择文件夹</span>
+        <button class="btn ghost compact" id="chooseDirectoryBtn">选择文件夹</button>
+      </div>
+      <div class="header-right">图匣 <span id="appVersion">v0.8.1</span> · 网页图片整理</div>
     </header>
-
-    <div class="save-bar">
-      <span class="save-label">保存到</span>
-      <span class="save-path" id="saveDirectory">尚未选择文件夹</span>
-      <button class="btn ghost compact" id="chooseDirectoryBtn">选择文件夹</button>
-    </div>
 
     <!-- Hero / Input -->
     <main class="main">
@@ -56,25 +54,21 @@
         <div class="hero-tools">
           <button class="btn ghost compact" id="plainModeHeroBtn">普通抓取</button>
           <button class="btn ghost compact" id="browserModeHeroBtn">浏览器模式</button>
+          <button class="btn ghost compact" id="resumeSavedGalleryBtn">继续未完成任务</button>
           <button class="btn ghost compact" id="comicEntryBtn">漫画下载</button>
           <button class="btn ghost compact" id="readerEntryBtn">漫画阅读</button>
         </div>
 
         <div class="collection-failure hidden" id="collectionFailure" role="alert">
-          <strong>普通抓取失败</strong>
+          <strong>网页读取失败</strong>
           <span id="collectionFailureMessage">页面读取失败</span>
+          <details><summary>技术详情</summary><span id="collectionFailureDetails"></span></details>
           <div>
             <button class="btn ghost compact" id="collectionRetryBtn">重试</button>
             <button class="btn primary compact" id="collectionBrowserBtn">使用浏览器模式</button>
           </div>
         </div>
 
-        <div class="examples">
-          <span class="examples-label">试试这些页面：</span>
-          <button class="example-btn" data-url="https://en.wikipedia.org/wiki/NASA">NASA 维基百科</button>
-          <button class="example-btn" data-url="https://www.nasa.gov">NASA 官网</button>
-          <button class="example-btn" data-url="https://unsplash.com">Unsplash</button>
-        </div>
       </section>
 
       <section class="comic-workspace hidden" id="comicWorkspace" aria-label="漫画下载">
@@ -82,22 +76,38 @@
         <div class="comic-input-row"><input type="url" id="comicUrl" placeholder="粘贴漫画目录网址" autocomplete="off" spellcheck="false" /><button class="btn primary compact" id="comicIdentifyBtn">识别章节</button></div>
         <div class="comic-overview hidden" id="comicOverview">
           <div class="comic-overview-top"><strong id="comicWorkTitle"></strong><span id="comicChapterCount"></span></div>
-          <div class="comic-range"><label>开始章节<input type="number" id="comicStartOrder" min="1" step="1" /></label><label>结束章节<input type="number" id="comicEndOrder" min="1" step="1" /></label><span id="comicSelectedCount"></span></div>
+          <div class="comic-range"><label>开始章节<input type="number" id="comicStartOrder" min="1" step="1" /></label><label>结束章节<input type="number" id="comicEndOrder" min="1" step="1" /></label><span id="comicSelectedCount"></span><button type="button" class="btn ghost compact" id="comicSelectAllBtn">全选</button><button type="button" class="btn ghost compact" id="comicClearSelectionBtn">取消全选</button></div>
           <div class="comic-chapter-list" id="comicChapterList"></div>
         </div>
         <div class="comic-save-row"><span id="comicDirectory">尚未选择文件夹</span><button class="btn ghost compact" id="comicChooseBtn">选择文件夹 / 已有任务</button></div>
         <div class="comic-existing hidden" id="comicExisting"></div>
-        <div class="comic-actions"><button class="btn primary" id="comicStartBtn" disabled>开始下载</button><button class="btn ghost hidden" id="comicPauseBtn">暂停</button><button class="btn ghost hidden" id="comicResumeBtn">继续任务</button><button class="btn ghost hidden" id="comicVerifyBtn">复核文件</button><button class="btn ghost hidden" id="comicRetryBtn">只重试未完成</button><button class="btn ghost hidden" id="comicOpenBtn">打开保存文件夹</button></div>
+        <div class="comic-actions"><button class="btn primary" id="comicStartBtn" disabled>开始下载</button><button class="btn ghost hidden" id="comicPauseBtn">暂停</button><button class="btn ghost hidden" id="comicResumeBtn">继续任务</button><button class="btn primary hidden" id="comicInspectBtn">处理未完成章节</button><button class="btn ghost hidden" id="comicOpenBtn">打开保存文件夹</button><details id="comicAdvanced"><summary>高级选项</summary><button class="btn ghost hidden" id="comicVerifyBtn">复核文件</button><button class="btn ghost hidden" id="comicRetryBtn">只重试未完成</button></details></div>
         <div class="comic-progress" id="comicProgress" aria-live="polite">输入目录网址并识别章节。</div>
+        <div class="comic-live hidden" id="comicLive"><div class="comic-live-top"><strong id="comicLiveTitle"></strong><span id="comicLiveCounts"></span></div><div id="comicLiveCurrent"></div><label>整本进度 <progress id="comicOverallBar" max="1" value="0"></progress></label><label>当前章节 <progress id="comicChapterBar" max="1" value="0"></progress></label><div class="comic-live-latest" id="comicLiveLatest"></div><strong>章节状态</strong><div class="comic-live-chapters" id="comicLiveChapters"></div></div>
+        <div class="comic-image-dialog hidden" id="comicImageDialog" role="dialog" aria-label="已保存漫画图片预览"><button class="btn ghost compact" id="comicImageCloseBtn">关闭预览</button><strong id="comicImageCaption"></strong><img id="comicImageLarge" alt="已保存漫画图片" /></div>
         <div class="comic-report hidden" id="comicReport"></div>
       </section>
 
       <section class="reader-catalog hidden" id="readerCatalogWorkspace" aria-label="漫画阅读目录">
         <div class="comic-heading"><div><p class="eyebrow">COMIC READER</p><h2>漫画阅读</h2></div><button class="btn ghost compact" id="readerHomeBtn">返回图匣</button></div>
         <div class="reader-library-row"><div><strong id="readerWorkTitle">选择本地漫画文件夹</strong><p id="readerDirectory">不读取网络，也不修改漫画文件</p></div><button class="btn ghost compact" id="readerChooseBtn">选择文件夹 / 更换文件夹</button></div>
-        <div class="reader-summary hidden" id="readerSummary"><span id="readerChapterTotal"></span><span id="readerRecent"></span><button class="btn primary compact hidden" id="readerContinueBtn">继续阅读</button></div>
+        <div class="reader-summary hidden" id="readerSummary"><span id="readerChapterTotal"></span><span id="readerRecent"></span><button class="btn primary compact hidden" id="readerContinueBtn">继续阅读</button><button class="btn ghost compact hidden" id="readerInspectBtn">缺页检查</button><button class="btn ghost compact" id="readerExportBtn">导出当前阅读版本</button><label><input type="checkbox" id="readerExportReferences" /> 附残缺参考</label><button class="btn ghost compact" id="readerExportPauseBtn">暂停导出</button><button class="btn ghost compact" id="readerExportResumeBtn">继续导出</button><span id="readerExportStatus"></span></div>
         <div class="reader-message" id="readerCatalogMessage" role="status">请选择包含章节文件夹或图片的本地目录。</div>
         <div class="reader-chapter-list" id="readerChapterList"></div>
+      </section>
+
+      <section class="inspector-workspace hidden" id="inspectorWorkspace" aria-label="漫画缺页检查">
+        <div class="comic-heading"><div><p class="eyebrow">MISSING PAGE INSPECTOR</p><h2>缺页检查</h2></div><div><button class="btn ghost compact" id="inspectorRefreshBtn">刷新本地状态</button> <button class="btn ghost compact" id="inspectorBackBtn">返回</button></div></div>
+        <div class="inspector-summary" id="inspectorSummary"></div>
+        <div class="inspector-summary hidden" id="inspectorActionResult" role="status"></div>
+        <div class="inspector-summary hidden" id="inspectorFormalNotice" role="status"></div>
+        <div class="inspector-main-actions"><button class="btn ghost compact" id="inspectorRetryMissingBtn">重试缺失图片</button><button class="btn ghost compact" id="inspectorCheckPartialBtn">检查并保存残缺图片</button><button class="btn primary compact" id="inspectorChangeSourceBtn">更换整话来源</button><button class="btn ghost compact" id="inspectorOpenChapterBtn">打开章节文件夹</button><button class="btn ghost compact" id="inspectorAdvancedBtn">高级选项</button></div>
+        <div class="inspector-batch"><strong>批量检查缺页</strong><select id="inspectorBatchScope" aria-label="检查范围"><option value="current">当前章节</option><option value="incomplete">所有不完整章节</option><option value="selected">勾选的章节</option></select><button class="btn ghost compact" id="inspectorBatchPlanBtn">查看检查范围</button><button class="btn ghost compact" id="inspectorBatchStartBtn">确认并开始</button><button class="btn ghost compact" id="inspectorBatchPauseBtn">暂停</button><button class="btn ghost compact" id="inspectorBatchResumeBtn">继续</button><button class="btn ghost compact" id="inspectorBatchCancelBtn">取消</button><button class="btn ghost compact" id="inspectorBatchSavePartialBtn">将勾选的残缺图片保存到原章节</button><span id="inspectorBatchStatus">仅检查缺页，不修改正式图片。</span><div class="inspector-batch-filters"><label>查看章节 <select id="inspectorBatchChapterFilter"><option value="all">全部</option></select></label><label>状态 <select id="inspectorBatchStateFilter"><option value="all">全部</option><option value="partial">残缺可显示</option><option value="valid">完整可解码</option><option value="unreadable">无法解码</option><option value="error">网络错误</option><option value="pending">待检查</option></select></label></div><div class="inspector-batch-grid" id="inspectorBatchGrid"></div></div>
+        <div class="inspector-reference-actions"><button class="btn ghost compact" id="inspectorOpenReferencesBtn">打开残缺参考图位置</button><button class="btn ghost compact" id="inspectorExportReferencesBtn">批量导出已保留参考图</button><span id="inspectorReferenceStatus"></span></div>
+        <div class="inspector-layout">
+          <aside class="inspector-sidebar"><label><input type="checkbox" id="inspectorIncompleteOnly" checked /> 只看不完整章节</label><div id="inspectorChapters"></div></aside>
+          <div class="inspector-content"><div class="inspector-variant-panel" id="inspectorVariantPanel"><strong>更换本话来源</strong><span id="inspectorVariantSummary">选择章节后查看</span><div><input id="inspectorVariantUrl" type="url" placeholder="替代章节网页网址" aria-label="替代章节网页网址" /><button class="btn ghost compact" id="inspectorVariantProbeBtn">识别在线章节</button><button class="btn ghost compact" id="inspectorVariantChooseBtn">导入本地章节</button><select id="inspectorVariantSelect" aria-label="默认阅读版本"><option value="original">原始版本</option></select><button class="btn ghost compact" id="inspectorVariantActivateBtn">设为默认阅读版本</button><button class="btn ghost compact" id="inspectorVariantApplyBtn">应用到正式章节文件夹</button><select id="inspectorVariantReassignTarget" aria-label="纠正关联的目标章节"><option value="">纠正关联目标</option></select><button class="btn ghost compact" id="inspectorVariantReassignBtn">重新关联到此话</button></div><div class="inspector-online-preview hidden" id="inspectorOnlinePreview"><span id="inspectorOnlineDetails"></span><div id="inspectorOnlineSamples"></div><button class="btn primary compact" id="inspectorOnlineStartBtn">确认并下载整话</button></div><div class="inspector-online-controls hidden" id="inspectorOnlineControls"><button class="btn ghost compact" id="inspectorOnlinePauseBtn">暂停</button><button class="btn ghost compact" id="inspectorOnlineResumeBtn">继续</button><button class="btn ghost compact" id="inspectorOnlineCancelBtn">取消</button><span id="inspectorOnlineProgress"></span></div><p id="inspectorVariantStatus">每话可选不同来源；替代版本单独保存，应用到正式目录需另行确认。</p></div><div class="inspector-page-strip" id="inspectorPageStrip"></div><div class="inspector-compare" id="inspectorCompare"></div><div class="inspector-controls hidden" id="inspectorControls"><p id="inspectorStatus"></p><label>图片缩放 <input type="range" id="inspectorZoom" min="50" max="250" value="100" step="10" /></label><label>人工标记 <select id="inspectorMark"><option value="unchecked">尚未检查</option><option value="readable">不影响阅读</option><option value="wanted">希望补齐</option><option value="severe">严重影响阅读</option></select></label><div><button class="btn ghost compact" id="inspectorPreviousBtn">上一缺页</button><button class="btn ghost compact" id="inspectorNextBtn">下一缺页</button><button class="btn ghost compact" id="inspectorPreviewBtn">预览源站图片</button><button class="btn ghost compact hidden" id="inspectorCancelBtn">取消请求</button><button class="btn ghost compact hidden" id="inspectorKeepBtn">保留残缺版本供阅读</button><button class="btn ghost compact hidden" id="inspectorUnkeepBtn">取消保留</button><button class="btn ghost compact" id="inspectorSavePartialBtn">接受残缺并保存到原章节</button><button class="btn ghost compact hidden" id="inspectorReplacePartialBtn">用完整图片替换已接受残缺页</button></div></div></div>
+        </div>
       </section>
 
       <section class="reader-page hidden" id="readerPageWorkspace" aria-label="漫画连续阅读">
@@ -108,7 +118,7 @@
           <button class="btn ghost compact" id="readerNextBtn">下一话</button>
           <button class="btn ghost compact" id="readerFullscreenBtn">全屏阅读</button>
         </div>
-        <div class="reader-width-row"><label for="readerWidth">阅读宽度</label><input type="range" id="readerWidth" min="500" max="1400" step="50" value="900" /><span id="readerWidthValue">900px</span></div>
+        <div class="reader-width-row"><label for="readerVersion">阅读版本</label><select id="readerVersion" aria-label="阅读版本"></select><label for="readerWidth">阅读宽度</label><input type="range" id="readerWidth" min="500" max="1400" step="50" value="900" /><span id="readerWidthValue">900px</span></div>
         <div class="reader-scroll" id="readerScroll"><div class="reader-pages" id="readerPages"></div><div class="reader-end" id="readerEnd"><p>本话已结束</p><div><button class="btn ghost compact" id="readerEndPreviousBtn">上一话</button><button class="btn primary compact" id="readerEndNextBtn">下一话</button><button class="btn ghost compact" id="readerEndCatalogBtn">返回目录</button></div></div></div>
       </section>
 
@@ -134,6 +144,7 @@
           <strong id="gallerySummaryText"></strong>
           <span id="galleryCandidates"></span>
           <span id="galleryWarnings"></span>
+          <button class="btn ghost compact hidden" id="galleryResumeBtn">继续未完成的相册下载</button>
         </div>
 
         <!-- Filters -->
@@ -150,6 +161,12 @@
           <div class="filter-group">
             <label>筛选格式</label>
             <div class="chips" id="formatChips"></div>
+          </div>
+          <div class="filter-group" id="pixelFilter">
+            <label><input id="pixelEnabled" type="checkbox"> 像素过滤</label>
+            <div class="tabs"><label>宽 <input id="pixelWidth" class="pixel-dimension" type="number" min="0" max="100000" value="800"></label><label>高 <input id="pixelHeight" class="pixel-dimension" type="number" min="0" max="100000" value="800"></label>
+              <button class="tab" data-pixel="500">500</button><button class="tab" data-pixel="800">800</button><button class="tab" data-pixel="1000">1000</button><button class="tab" data-pixel="1500">1500</button><button class="tab" data-pixel="2000">2000</button><button class="tab" data-pixel="none">不限尺寸</button>
+            </div><span id="pixelStats"></span>
           </div>
           <div class="filter-group webp-controls">
             <label>WEBP处理</label>
@@ -178,7 +195,10 @@
         <section class="download-progress hidden" id="downloadProgress" aria-live="polite">
           <strong id="progressText">准备下载</strong>
           <span id="progressDetail"></span>
+          <button class="btn ghost compact hidden" id="galleryPauseBtn">暂停相册下载</button>
+          <button class="btn ghost compact hidden" id="galleryCancelBtn">取消下载</button>
         </section>
+        <section class="gallery-recent hidden" id="galleryRecent"><strong>最近成功保存</strong><div id="galleryRecentItems"></div></section>
 
         <section class="download-complete hidden" id="downloadComplete">
           <h3>下载完成</h3>

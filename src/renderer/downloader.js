@@ -19,12 +19,21 @@ export function setWebpSaveMode(value) {
   return desktopApi().setWebpSaveMode(value);
 }
 
-export function startFolderDownload(items, startNumber) {
+export function startFolderDownload(items, startNumber, requestId) {
   return desktopApi().startDownload({
-    startNumber,
+    startNumber, requestId,
     items: items.map(({ id, url, sourcePage, format, order }) => ({ id, url, sourcePage, format, order }))
   });
 }
+
+export function startGalleryDownload(galleryUrl, title, items, startNumber, requestId, cacheId = null) {
+  return desktopApi().startGalleryDownload({ galleryUrl, title, startNumber, requestId, cacheId,
+    items: items.map(({ id, url, sourcePage, format, order }) => ({ id, url, sourcePage, format, order })) });
+}
+
+export function pauseGalleryDownload() { return desktopApi().pauseGalleryDownload(); }
+export function cancelGalleryDownload() { return desktopApi().cancelGalleryDownload(); }
+export function getGalleryDownloadStatus(galleryUrl, requestId) { return desktopApi().getGalleryDownloadStatus(galleryUrl, requestId); }
 
 export function resolveDownloadFailures(jobId, preserveGaps) {
   return desktopApi().resolveDownloadFailures({ jobId, preserveGaps });

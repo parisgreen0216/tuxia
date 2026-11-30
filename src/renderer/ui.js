@@ -1,11 +1,12 @@
 import { PreviewState } from "./preview-state.js";
+import { pixelClassification } from "./image-queue.js";
 
 const $ = (selector) => document.querySelector(selector);
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
 }[char]));
 const formatNumber = (value) => String(value).padStart(3, "0");
-const dimensionsText = (item) => item.width && item.height ? `${item.width} × ${item.height}` : "尺寸未知";
+const dimensionsText = (item) => pixelClassification(item, 0, 0) !== 'unknown' ? `${item.width} × ${item.height}` : "尺寸未知";
 const confidenceText = (item) => {
   if (item.originalConfidence === "confirmed") return "明确大图";
   if (item.originalConfidence === "likely") return "当前最大候选";
@@ -30,28 +31,33 @@ const cardMetaMarkup = (item) => `
     ${item.isSmall ? `<span class="small-image">小图</span>` : ""}
   </div>`;
 
-function cardMarkup(item, busy) {
+function cardMarkup(item, busy, imageUrl = item.url) {
   return `
     <article class="card" data-id="${escapeHtml(item.id)}" draggable="${busy ? "false" : "true"}">
       <span class="drag-handle" aria-hidden="true" title="拖动调整顺序">⠿</span>
       <label class="card-select-hit" data-id="${escapeHtml(item.id)}" title="保留或取消这张图片">
         <input class="card-select" type="checkbox" draggable="false" data-id="${escapeHtml(item.id)}" ${item.selected ? "checked" : ""} ${busy ? "disabled" : ""}>
       </label>
-      <img class="thumb" loading="lazy" draggable="false" src="${escapeHtml(item.url)}" alt="${escapeHtml(item.alt || "网页图片")}">
+      <img class="thumb" loading="lazy" draggable="false" ${imageUrl ? `src="${escapeHtml(imageUrl)}"` : ''} alt="${escapeHtml(item.alt || "网页图片")}">
       <div class="card-body">
         <div class="card-index">#${formatNumber(item.order + 1)}</div>
         <div class="card-name" title="${escapeHtml(item.url)}">${escapeHtml(item.alt || item.url.split("/").pop() || "网页图片")}</div>
         ${cardMetaMarkup(item)}
+        ${item.contentDuplicateLabel ? `<div class="content-duplicate">${escapeHtml(item.contentDuplicateLabel)}</div>` : ''}
       </div>
     </article>`;
 }
 
 export function createUI(queue) {
+  const selectionSummaryListeners = new Set();
   const elements = {
     hero: $("#hero"), results: $("#results"), loading: $("#loading"), url: $("#urlInput"),
+    pixelEnabled: $("#pixelEnabled"), pixelWidth: $("#pixelWidth"), pixelHeight: $("#pixelHeight"), pixelFilter: $("#pixelFilter"), pixelStats: $("#pixelStats"),
     start: $("#startBtn"), back: $("#backBtn"), download: $("#downloadBtn"), grid: $("#imageGrid"),
     title: $("#pageTitle"), stats: $("#statsText"), hint: $("#loadingHint"), chips: $("#formatChips"),
     gallerySummary: $("#gallerySummary"), gallerySummaryText: $("#gallerySummaryText"), galleryCandidates: $("#galleryCandidates"), galleryWarnings: $("#galleryWarnings"),
+    galleryResume: $("#galleryResumeBtn"), galleryPause: $("#galleryPauseBtn"), galleryCancel: $("#galleryCancelBtn"),
+    galleryRecent: $("#galleryRecent"), galleryRecentItems: $("#galleryRecentItems"),
     thumbnailSizes: $("#thumbnailSizes"), webpSaveModes: $("#webpSaveModes"), chooseDirectory: $("#chooseDirectoryBtn"), saveDirectory: $("#saveDirectory"),
     confirmDirectory: $("#confirmDirectory"), selectedCount: $("#selectedCount"), automaticStart: $("#automaticStart"),
     startNumber: $("#startNumber"), progress: $("#downloadProgress"), progressText: $("#progressText"),
@@ -69,19 +75,45 @@ export function createUI(queue) {
   let format = "all";
   let thumbnailSize = "small";
   let webpSaveMode = "jpg";
+  let currentGallerySummary = null;
   let handlers = {};
   let directoryInfo = { directory: null, available: false, nextNumber: 1 };
   let busy = false;
   let startNumberDirty = false;
+  let startNumberFromTask = false;
   let draggedId = null;
   let dragArmedId = null;
   let selectionBrush = null;
   let suppressPreviewClick = false;
+  const blockedHosts = new Map();
+  function imageSource(url) {
+    try { if ((blockedHosts.get(new URL(url).host) || 0) > Date.now()) return ''; } catch {}
+    return url;
+  }
+  function blockRateLimitedImages(host, retryAt) {
+    if (!host || !Number.isFinite(retryAt)) return;
+    blockedHosts.set(host, retryAt);
+    for (const image of document.querySelectorAll('img[src]')) {
+      try { if(new URL(image.getAttribute('src')).host===host) image.removeAttribute('src'); } catch {}
+    }
+  }
+
+  function pixelState(item) {
+    return pixelClassification(item, Math.max(0, Number(elements.pixelWidth.value) || 0), Math.max(0, Number(elements.pixelHeight.value) || 0));
+  }
+  function visibleByPixels(item) { return !elements.pixelEnabled.checked || pixelState(item) !== 'filtered'; }
+  function getDownloadSelection() { return queue.getSelected().filter(item => (format === 'all' || item.format === format) && visibleByPixels(item)); }
+  function updatePixelStats() {
+    const items = queue.getAll(); const states = items.map(pixelState);
+    elements.pixelStats.textContent = `候选 ${items.length} · 符合 ${states.filter(s => s === 'matched').length} · 过滤 ${states.filter(s => s === 'filtered').length} · 未知 ${states.filter(s => s === 'unknown').length} · 已选 ${getDownloadSelection().length}`;
+  }
 
   function updateDownloadSummary() {
-    const selected = queue.getSelected().length;
+    const selected = getDownloadSelection().length;
+    updatePixelStats();
     elements.selectedCount.textContent = `${selected} 张`;
     elements.download.disabled = busy || selected === 0;
+    for (const listener of selectionSummaryListeners) listener();
   }
 
   function renderFormats() {
@@ -120,11 +152,12 @@ export function createUI(queue) {
   }
 
   function render({ preserveScroll = false } = {}) {
+    queue.beforeRender?.(item => (format === 'all' || item.format === format) && visibleByPixels(item));
     const scrollTop = window.scrollY;
     renderFormats();
-    const visible = queue.filter({ format, mode });
+    const visible = queue.filter({ format, mode }).filter(visibleByPixels);
     elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 当前显示 ${visible.length} 张`;
-    elements.grid.innerHTML = visible.length ? visible.map((item) => cardMarkup(item, busy)).join("") : `<div class="empty">没有符合条件的图片</div>`;
+    elements.grid.innerHTML = visible.length ? visible.map((item) => cardMarkup(item, busy, imageSource(item.url))).join("") : `<div class="empty">${queue.getAll().length ? "没有符合条件的图片" : "没有识别到图片"}</div>`;
     applyThumbnailSize(thumbnailSize, false);
     updateDownloadSummary();
     if (preserveScroll) requestAnimationFrame(() => window.scrollTo({ top: scrollTop }));
@@ -168,7 +201,9 @@ export function createUI(queue) {
     const { index, total } = previewState.position();
     elements.previewSequence.textContent = `#${formatNumber(item.order + 1)} · ${index + 1} / ${total}`;
     elements.previewDimensions.textContent = dimensionsText(item);
-    if (elements.previewImage.getAttribute("src") !== item.url) elements.previewImage.src = item.url;
+    const source=imageSource(item.url);
+    if(!source) elements.previewImage.removeAttribute('src');
+    else if (elements.previewImage.getAttribute("src") !== source) elements.previewImage.src = source;
     elements.previewImage.alt = item.alt || "网页图片";
     elements.previewImage.style.transform = `scale(${previewState.scale})`;
     elements.previewZoom.textContent = `${Math.round(previewState.scale * 100)}%`;
@@ -214,7 +249,7 @@ export function createUI(queue) {
 
   function updateImageCard(item) {
     let card = elements.grid.querySelector(`.card[data-id="${selectorId(item.id)}"]`);
-    const visibleItems = queue.filter({ format, mode });
+    const visibleItems = queue.filter({ format, mode }).filter(visibleByPixels);
     const visibleIndex = visibleItems.findIndex((entry) => entry.id === item.id);
     if (card && visibleIndex < 0) {
       card.remove();
@@ -225,13 +260,14 @@ export function createUI(queue) {
       const followingItem = visibleItems.slice(visibleIndex + 1).find((entry) => elements.grid.querySelector(`.card[data-id="${selectorId(entry.id)}"]`));
       const followingCard = followingItem ? elements.grid.querySelector(`.card[data-id="${selectorId(followingItem.id)}"]`) : null;
       const wrapper = document.createElement("div");
-      wrapper.innerHTML = cardMarkup(item, busy);
+      wrapper.innerHTML = cardMarkup(item, busy, imageSource(item.url));
       card = wrapper.firstElementChild;
       if (followingCard) elements.grid.insertBefore(card, followingCard); else elements.grid.append(card);
     }
     if (card) {
       const image = card.querySelector(".thumb");
-      if (image.getAttribute("src") !== item.url) image.src = item.url;
+      const source = imageSource(item.url);
+      if (!source) image.removeAttribute('src'); else if (image.getAttribute("src") !== source) image.src = source;
       const name = card.querySelector(".card-name");
       name.title = item.url;
       card.querySelectorAll(".card-meta, .card-flags").forEach((node) => node.remove());
@@ -239,6 +275,7 @@ export function createUI(queue) {
     }
     elements.stats.textContent = `共 ${queue.getAll().length} 张图片 · 当前显示 ${elements.grid.querySelectorAll(".card").length} 张`;
     updateWebpControls();
+    updateDownloadSummary();
     if (previewState.currentId === item.id) renderPreview();
   }
 
@@ -252,6 +289,7 @@ export function createUI(queue) {
   }
 
   function setDirectory(info, resetStartNumber = true) {
+    for(const [host,retryAt] of Object.entries(info.rateLimits||{}))blockRateLimitedImages(host,Number(retryAt));
     directoryInfo = info ?? { directory: null, available: false, nextNumber: 1 };
     const text = directoryInfo.directory || "尚未选择文件夹";
     elements.saveDirectory.textContent = text; elements.saveDirectory.title = text;
@@ -260,6 +298,7 @@ export function createUI(queue) {
     if (resetStartNumber || !startNumberDirty) {
       elements.startNumber.value = directoryInfo.nextNumber ?? 1;
       startNumberDirty = false;
+      startNumberFromTask = false;
     }
   }
 
@@ -275,12 +314,16 @@ export function createUI(queue) {
   function showProgress(progress) {
     elements.complete.classList.add("hidden"); elements.progress.classList.remove("hidden");
     elements.progressText.textContent = `正在下载 ${progress.completed} / ${progress.total}`;
-    const labels = { waiting: "等待中", downloading: "下载中", retrying: "正在重试", downloaded: "成功", failed: "最终失败" };
+    const labels = { waiting: "等待中", downloading: "下载中", retrying: "正在重试", validating: "正在校验", 'gallery-verified': "已校验保存", 'rate-limited': "网站请求过于频繁，已暂停下载", downloaded: "成功", failed: "最终失败" };
     elements.progressDetail.textContent = `${labels[progress.state] || progress.state} · 成功 ${progress.success} · 失败 ${progress.failed}`;
   }
 
   function showComplete(result) {
     elements.progress.classList.add("hidden"); elements.complete.classList.remove("hidden");
+    elements.galleryPause.classList.add("hidden");
+    const total = result.total ?? (result.successCount + result.failureCount);
+    elements.complete.querySelector("h3").textContent = result.failureCount > 0 || (result.galleryTask && result.status !== "complete")
+      ? `部分完成：${result.successCount}/${total}张` : "下载完成";
     const range = result.numberRange ? `${formatNumber(result.numberRange.start)}–${formatNumber(result.numberRange.end)}` : "无";
     const animationNotice = result.dynamicWebpPreservedCount ? `\n动态WebP已保留原格式：${result.dynamicWebpPreservedCount} 张` : "";
     elements.completeSummary.textContent = `成功：${result.successCount} 张\n失败：${result.failureCount} 张\n保存位置：${result.directory}\n编号范围：${range}${animationNotice}`;
@@ -293,24 +336,83 @@ export function createUI(queue) {
   }
 
   function resetFilters() {
+    if(startNumberFromTask){startNumberDirty=false;startNumberFromTask=false;elements.startNumber.value=directoryInfo.nextNumber??1;}
     mode = "format"; format = "all";
     document.querySelectorAll(".tab[data-mode]").forEach((item) => item.classList.toggle("active", item.dataset.mode === "format"));
   }
 
   function showHero() { elements.results.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.hero.classList.remove("hidden"); }
+  function clearDownloadResult() {
+    elements.progress.classList.add("hidden");
+    elements.complete.classList.add("hidden");
+    elements.failureList.classList.add("hidden");
+    elements.failureList.textContent = "";
+    elements.retryFailures.classList.add("hidden");
+    clearGalleryThumbnails();
+  }
   function showLoading() { elements.hero.classList.add("hidden"); elements.results.classList.add("hidden"); elements.loading.classList.remove("hidden"); elements.hint.textContent = "正在读取网页内容"; }
   function setGallerySummary(result) {
+    currentGallerySummary = result;
     elements.gallerySummary.classList.toggle("hidden", !result);
+    elements.galleryResume.classList.add("hidden");
     if (!result) return;
     const pageCount = result.pages?.length ?? 1;
     const expected = result.expectedPageCount ?? pageCount;
-    elements.gallerySummaryText.textContent = `${result.complete ? "已识别" : "部分识别"}：${pageCount}/${expected} 页 · ${result.images.length} 张图片${result.declaredImages ? ` · 网页标称 ${result.declaredImages} 张` : ""} · 正文判断${result.confidence === "high" ? "较可靠" : "需核对"}`;
+    const pageCounts = pageCount > 1 ? `（各页 ${result.pages.map((page) => page.count).join("＋")} 张）` : "";
+    elements.gallerySummaryText.textContent = `${result.complete ? "已识别" : "部分识别"}：${pageCount}/${expected} 页 · ${result.images.length} 张图片${pageCounts}${result.declaredImages ? ` · 网页标称 ${result.declaredImages} 张` : ""} · 正文判断${result.confidence === "high" ? "较可靠" : "需核对"}`;
     refreshGalleryCandidateSummary();
-    const notes = [...(result.warnings || []), ...(result.failures || []).map((item) => `第 ${item.number} 页失败：${item.error}`)];
+    const failures = result.failures || [];
+    const notes = [...(result.warnings || []), ...failures.slice(0, 5).map((item) =>
+      `第 ${item.number} ${item.url?.includes("photoShow") ? "张详情" : "页"}失败：${item.error}`)];
+    if (failures.length > 5) notes.push(`另有 ${failures.length - 5} 项失败，暂不能认定整套完整`);
     elements.galleryWarnings.textContent = notes.join("；");
+  }
+  function setGalleryTaskStatus(task) {
+    elements.galleryResume.classList.toggle("hidden", !task || task.status === "complete");
+    if (task && task.status !== "complete") {
+      elements.galleryResume.textContent = `继续相册下载（已完成 ${task.successCount}/${task.total}）`;
+      elements.startNumber.value = task.numberRange.start;
+      startNumberDirty = true;
+      startNumberFromTask = true;
+    }
+  }
+  function setGalleryRunning(running) {
+    elements.galleryPause.classList.toggle("hidden", !running);
+    elements.galleryCancel.classList.toggle("hidden", !running);
+  }
+  function addGalleryThumbnail(progress) {
+    if (!progress.filename || !/^\d+\.(?:jpe?g|png|webp|gif|bmp|tiff?|avif|svg|ico)$/i.test(progress.filename)) return;
+    const existing = [...elements.galleryRecentItems.children].find(item => item.dataset.filename === progress.filename);
+    if (existing) existing.remove();
+    const figure = document.createElement("figure"); figure.dataset.filename = progress.filename;
+    if (progress.imageUrl?.startsWith("data:image/jpeg;base64,")) {
+      const img = document.createElement("img"); img.src = progress.imageUrl; img.alt = progress.filename; figure.append(img);
+    } else { const note = document.createElement("div"); note.textContent = "缩略图不可用"; figure.append(note); }
+    const caption = document.createElement("figcaption"); caption.textContent = progress.filename; figure.append(caption);
+    elements.galleryRecentItems.prepend(figure);
+    while (elements.galleryRecentItems.children.length > 6) elements.galleryRecentItems.lastElementChild.remove();
+    elements.galleryRecent.classList.remove("hidden");
+  }
+  function clearGalleryThumbnails() {
+    elements.galleryRecentItems.replaceChildren(); elements.galleryRecent.classList.add("hidden");
+  }
+  function showGalleryPaused(result) {
+    if (result.pauseReason === 'rate-limited') blockRateLimitedImages(result.rateLimitHost, result.retryAt);
+    elements.progress.classList.remove("hidden");
+    elements.gallerySummary.classList.remove("hidden");
+    elements.gallerySummaryText.textContent = `下载任务：已保存 ${result.successCount}/${result.total} 张`;
+    elements.galleryPause.classList.add("hidden");
+    elements.galleryCancel.classList.toggle("hidden", result.status === "cancelled");
+    elements.progressText.textContent = result.pauseReason === "rate-limited" ? "网站请求过于频繁，已暂停下载" : `${result.status === "cancelled" ? "已取消" : "已暂停"} ${result.successCount} / ${result.total}`;
+    elements.progressDetail.textContent = result.retryAt && Date.now() < result.retryAt ? `可在 ${new Date(result.retryAt).toLocaleString()} 后手动继续；已保存文件会保留。` : "可点击继续未完成的相册下载；关闭软件后重新输入网址也可恢复。";
+    setGalleryTaskStatus(result);
   }
   function refreshGalleryCandidateSummary() {
     if (elements.gallerySummary.classList.contains("hidden")) return;
+    if (currentGallerySummary?.requiresVerifiedDetails) {
+      elements.galleryCandidates.textContent = `已从 ${currentGallerySummary.detailPages} 张图片详情页取得公开大图；实际像素尺寸在下载后核验，不能保证网站没有隐藏的更大版本。`;
+      return;
+    }
     const entries = queue.getAll();
     const comparable = entries.filter((item) => item.candidates.length > 1).length;
     const verifiedLarger = entries.filter((item) => {
@@ -322,7 +424,12 @@ export function createUI(queue) {
     elements.galleryCandidates.textContent = `较大图片候选：${comparable} 张可比较，${verifiedLarger} 张已验证选用较大版本${pending ? `，${pending} 个地址待探测` : ""}。未发现更大候选不代表已取得最高分辨率原件。`;
   }
   function showResults() { elements.hero.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.results.classList.remove("hidden"); window.scrollTo({ top: 0, behavior: "smooth" }); }
-  function showCollectionFailure(message) { elements.collectionFailureMessage.textContent = message; elements.collectionFailure.classList.remove("hidden"); }
+  function showCollectionFailure(error) {
+    elements.collectionFailureMessage.textContent = error?.message || String(error || "页面读取失败");
+    const details = elements.collectionFailure.querySelector("#collectionFailureDetails");
+    details.textContent = [error?.code, error?.status && `HTTP ${error.status}`].filter(Boolean).join(" · ") || "暂无更多诊断信息";
+    elements.collectionFailure.classList.remove("hidden");
+  }
   function hideCollectionFailure() { elements.collectionFailure.classList.add("hidden"); }
 
   function bind(nextHandlers) {
@@ -330,13 +437,17 @@ export function createUI(queue) {
     elements.start.addEventListener("click", () => handlers.onStart(elements.url.value));
     elements.url.addEventListener("keydown", (event) => { if (event.key === "Enter") handlers.onStart(elements.url.value); });
     elements.back.addEventListener("click", () => handlers.onHome?.() ?? showHero());
-    elements.download.addEventListener("click", () => handlers.onDownload(queue.getSelected(), Number(elements.startNumber.value)));
-    elements.startNumber.addEventListener("input", () => { startNumberDirty = true; });
+    elements.download.addEventListener("click", () => handlers.onDownload(getDownloadSelection(), Number(elements.startNumber.value)));
+    for (const input of [elements.pixelEnabled, elements.pixelWidth, elements.pixelHeight]) input.addEventListener('input', () => render({ preserveScroll: true }));
+    elements.pixelFilter.addEventListener('click', event => { const button = event.target.closest('[data-pixel]'); if (!button) return; if (button.dataset.pixel === 'none') elements.pixelEnabled.checked = false; else { elements.pixelWidth.value = button.dataset.pixel; elements.pixelHeight.value = button.dataset.pixel; elements.pixelEnabled.checked = true; } render({ preserveScroll: true }); });
+    elements.startNumber.addEventListener("input", () => { startNumberDirty = true; startNumberFromTask = false; });
     elements.chooseDirectory.addEventListener("click", () => handlers.onChooseDirectory());
     elements.openDirectory.addEventListener("click", () => handlers.onOpenDirectory());
     elements.retryFailures.addEventListener("click", () => handlers.onRetryFailures());
+    elements.galleryPause.addEventListener("click", () => handlers.onPauseGallery?.());
+    elements.galleryCancel.addEventListener("click", () => handlers.onCancelGallery?.());
+    elements.galleryResume.addEventListener("click", () => handlers.onResumeGallery?.());
     elements.closeComplete.addEventListener("click", () => elements.complete.classList.add("hidden"));
-    document.querySelectorAll(".example-btn").forEach((button) => button.addEventListener("click", () => { elements.url.value = button.dataset.url; handlers.onStart(elements.url.value); }));
     document.querySelectorAll(".tab[data-mode]").forEach((button) => button.addEventListener("click", () => {
       document.querySelectorAll(".tab[data-mode]").forEach((item) => item.classList.remove("active"));
       button.classList.add("active"); mode = button.dataset.mode; render();
@@ -376,8 +487,7 @@ export function createUI(queue) {
         beginSelectionBrush(selectionHit.dataset.id);
         return;
       }
-      const dragHandle = event.target.closest(".drag-handle");
-      dragArmedId = dragHandle?.closest(".card")?.dataset.id ?? null;
+      dragArmedId = event.target.closest(".card")?.dataset.id ?? null;
     });
     elements.grid.addEventListener("mouseover", (event) => {
       if (!selectionBrush) return;
@@ -447,11 +557,15 @@ export function createUI(queue) {
   }
 
   return {
-    bind, render, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults, showProgress, showComplete,
+    bind, render, getDownloadSelection, blockRateLimitedImages, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults, showProgress, showComplete, clearDownloadResult, addGalleryThumbnail, clearGalleryThumbnails,
+    setGalleryTaskStatus, setGalleryRunning, showGalleryPaused,
     showCollectionFailure, hideCollectionFailure, setGallerySummary, refreshGalleryCandidateSummary, setLoadingHint: (value) => { elements.hint.textContent = value; },
     updateDownloadSummary, updateImageCard, setProbeProgress, setThumbnailSize: (value) => applyThumbnailSize(value, false),
+    onSelectionSummary: listener => { selectionSummaryListeners.add(listener); return () => selectionSummaryListeners.delete(listener); },
     setWebpSaveMode: applyWebpSaveMode, getWebpSaveMode: () => webpSaveMode,
     getThumbnailSize: () => thumbnailSize, getDirectoryInfo: () => directoryInfo, isBusy: () => busy,
+    imageSource,
+    getEligibleCandidates: () => queue.getAll().filter(item => (format === 'all' || item.format === format) && visibleByPixels(item)),
     setTitle: (title) => { elements.title.textContent = title; }, showError: (message) => window.alert(message),
     confirm: (message) => window.confirm(message)
   };

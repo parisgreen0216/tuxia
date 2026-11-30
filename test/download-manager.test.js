@@ -4,7 +4,15 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { DownloadManager } from "../src/main/download-manager.cjs";
+import { DownloadManager, safeDownloadError } from "../src/main/download-manager.cjs";
+
+test('下载错误保留安全的底层类型与代码，不泄露图片网址参数', () => {
+  const error = new Error('fetch failed https://img.example/a?token=secret');
+  error.cause = Object.assign(new Error('connection timeout'), { name: 'ConnectTimeoutError', code: 'UND_ERR_CONNECT_TIMEOUT' });
+  const message = safeDownloadError(error);
+  assert.match(message, /ConnectTimeoutError\/UND_ERR_CONNECT_TIMEOUT/);
+  assert.doesNotMatch(message, /secret|img\.example/);
+});
 
 async function createDirectory() {
   return fs.mkdtemp(path.join(os.tmpdir(), "tuxia-download-test-"));

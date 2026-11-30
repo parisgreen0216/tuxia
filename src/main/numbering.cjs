@@ -62,6 +62,7 @@ function inspectDirectoryEntries(entries) {
 
   for (const entry of entries) {
     if (!entry.isFile()) continue;
+    if (/^\.tuxia-gallery-task(?:-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})?\.json$/i.test(entry.name)) continue;
 
     const extension = normalizeExtension(path.extname(entry.name));
     const stem = path.basename(entry.name, path.extname(entry.name));

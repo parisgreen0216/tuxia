@@ -3,6 +3,7 @@ const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const sharp = require("sharp");
 const { DownloadManager } = require("./download-manager.cjs");
+const { isRoumanLoadingUrl, isRoumanLoadingImage } = require("./chapter-sources.cjs");
 
 const COMIC_IMAGE_FORMATS = new Set(["jpg", "png", "webp", "gif", "bmp", "tiff", "avif"]);
 
@@ -108,6 +109,14 @@ class ComicChapterDownloader {
     }
   }
 
+  async backupLoadingFile(filePath, pageNumber) {
+    const backupDir = path.join(path.dirname(filePath), '.tuxia-placeholder-backup');
+    await this.fs.mkdir(backupDir, { recursive: true });
+    const backup = path.join(backupDir, `${String(pageNumber).padStart(3, '0')}-${randomUUID()}${path.extname(filePath)}`);
+    await this.fs.rename(filePath, backup);
+    return backup;
+  }
+
   async findExistingPageFiles(directory, pageNumber) {
     const stem = String(pageNumber).padStart(3, "0");
     return (await this.fs.readdir(directory, { withFileTypes: true }))
@@ -127,17 +136,22 @@ class ComicChapterDownloader {
     return removed;
   }
 
-  async downloadPage(page, chapter, directory, signal) {
+  async downloadPage(page, chapter, directory, signal, sourceAdapter = null) {
     let attempts = Number(page.retryCount ?? 0);
     let lastError = "没有可用图片地址";
     for (const candidateUrl of page.candidates) {
+      if (sourceAdapter && isRoumanLoadingUrl(candidateUrl)) {
+        lastError = '图片地址是 ROUMAN Loading 占位图';
+        continue;
+      }
       if (signal?.aborted) throw Object.assign(new Error("任务已停止"), { code: "aborted" });
       for (let validationRound = 0; validationRound < this.attemptsPerCandidate; validationRound += 1) {
         const manager = new DownloadManager({
           concurrency: 1,
           maxAttempts: 1,
           requestTimeoutMs: this.requestTimeoutMs,
-          fetchImpl: (url, options = {}) => fetchWithCombinedSignal(this.fetch, url, options, signal),
+          fetchImpl: (url, options = {}) => fetchWithCombinedSignal(
+            sourceAdapter ? sourceAdapter.fetchResponse.bind(sourceAdapter) : this.fetch, url, options, signal),
           resolveDownloadedExtension: actualComicExtension
         });
         const result = await manager.start({
@@ -165,13 +179,29 @@ class ComicChapterDownloader {
 
         const filePath = path.join(directory, entry.filename);
         try {
-          const validation = await validateImageFile(filePath);
+          let validation = await validateImageFile(filePath);
+          if (sourceAdapter && isRoumanLoadingImage(validation)) throw new Error('服务器返回 ROUMAN Loading 占位图');
+          let transformed = false;
+          if (sourceAdapter) {
+            const restored = await sourceAdapter.restore(await this.fs.readFile(filePath), candidateUrl);
+            if (restored.transformed) {
+              const part = path.join(directory, `.tuxia-${randomUUID()}-${page.pageNumber}-0.part`);
+              try {
+                await this.fs.writeFile(part, restored.bytes, { flag: 'wx' });
+                await this.fs.rename(part, filePath);
+              } finally { await this.fs.rm(part, { force: true }); }
+              validation = await validateImageFile(filePath);
+              if (isRoumanLoadingImage(validation)) throw new Error('还原结果仍是 Loading 占位图');
+              transformed = true;
+            }
+          }
           return {
             status: "success",
             retryCount: attempts,
             sourceUrl: candidateUrl,
             savedFile: entry.filename,
             validation,
+            transformed,
             error: null
           };
         } catch (error) {
@@ -186,7 +216,7 @@ class ComicChapterDownloader {
     return { status: "failed", retryCount: attempts, sourceUrl: null, savedFile: null, validation: null, error: lastError };
   }
 
-  async download({ chapter, directory, signal, shouldPause = () => false, beforePage = async () => {}, onPageSettled }) {
+  async download({ chapter, directory, signal, sourceAdapter = null, shouldPause = () => false, beforePage = async () => {}, skipPage = () => false, onPageSettled }) {
     await this.fs.mkdir(directory, { recursive: true });
     await this.cleanupOrphanParts(directory);
     const pages = chapter.pages;
@@ -196,6 +226,13 @@ class ComicChapterDownloader {
         if (signal?.aborted || shouldPause()) return;
         const page = pages[cursor];
         cursor += 1;
+        if (skipPage(page)) {
+          // User-accepted partial files are readable but are never original-source successes.
+          page.status = "failed";
+          page.error = "用户已接受残缺图片；原始完整页仍未取得";
+          await onPageSettled?.(page);
+          continue;
+        }
         try {
           await beforePage(page);
         } catch (error) {
@@ -212,13 +249,34 @@ class ComicChapterDownloader {
           const existingFiles = await this.findExistingPageFiles(directory, page.pageNumber);
           if (existingFiles.length === 1) {
             const existingPath = path.join(directory, existingFiles[0]);
+            let validation;
             try {
               const knownActualFormat = /文件扩展名与实际格式不符：[a-z0-9]+ \/ ([a-z0-9]+)/i.exec(page.error ?? "")?.[1];
               if (knownActualFormat && path.extname(existingPath).slice(1).toLowerCase() !== knownActualFormat) {
                 throw new Error("现有文件扩展名与该页已确认的实际格式冲突");
               }
-              const validation = await validateImageFile(existingPath);
+              validation = await validateImageFile(existingPath);
               if (!sameValidation(page.validation, validation)) throw new Error("现有文件与任务记录不一致");
+            } catch {
+              if (page.savedFile === existingFiles[0]) {
+                await this.quarantineInvalidFile(existingPath, page.pageNumber);
+                page.status = 'waiting'; page.savedFile = null; page.validation = null;
+                validation = null;
+              }
+              else {
+                page.status = "failed";
+                page.error = `现有编号文件未通过校验：${existingFiles[0]}`;
+                await onPageSettled?.(page);
+                continue;
+              }
+            }
+            if (validation && sourceAdapter && isRoumanLoadingImage(validation)) {
+              await this.backupLoadingFile(existingPath, page.pageNumber);
+              page.status = 'waiting'; page.savedFile = null; page.validation = null;
+            } else if (validation && sourceAdapter && page.scrambled && page.status !== 'success' && !page.validation) {
+              await this.quarantineInvalidFile(existingPath, page.pageNumber);
+              page.status = 'waiting'; page.savedFile = null;
+            } else if (validation) {
               page.validation = validation;
               page.status = "success";
               page.savedFile = existingFiles[0];
@@ -226,14 +284,6 @@ class ComicChapterDownloader {
               this.onProgress({ state: "recovered", pageNumber: page.pageNumber, total: pages.length });
               await onPageSettled?.(page);
               continue;
-            } catch {
-              if (page.savedFile === existingFiles[0]) await this.quarantineInvalidFile(existingPath, page.pageNumber);
-              else {
-                page.status = "failed";
-                page.error = `现有编号文件未通过校验：${existingFiles[0]}`;
-                await onPageSettled?.(page);
-                continue;
-              }
             }
           } else if (existingFiles.length > 1) {
             page.status = "failed";
@@ -244,8 +294,10 @@ class ComicChapterDownloader {
           }
         }
         if (page.status === "success" && page.savedFile) {
+          let actual;
           try {
-            const actual = await validateImageFile(safePagePath(directory, page));
+            actual = await validateImageFile(safePagePath(directory, page));
+            if (sourceAdapter && isRoumanLoadingImage(actual)) throw new Error('已保存的是 ROUMAN Loading 占位图');
             if (!sameValidation(page.validation, actual)) throw new Error("现有文件与任务记录不一致");
             page.validation = actual;
             this.onProgress({ state: "verified", pageNumber: page.pageNumber, total: pages.length });
@@ -258,7 +310,8 @@ class ComicChapterDownloader {
               await onPageSettled?.(page);
               continue;
             }
-            await this.quarantineInvalidFile(safePagePath(directory, page), page.pageNumber);
+            if (sourceAdapter && isRoumanLoadingImage(actual)) await this.backupLoadingFile(safePagePath(directory, page), page.pageNumber);
+            else await this.quarantineInvalidFile(safePagePath(directory, page), page.pageNumber);
             page.status = "waiting";
             page.savedFile = null;
             page.validation = null;
@@ -269,7 +322,7 @@ class ComicChapterDownloader {
         page.status = "downloading";
         this.onProgress({ state: "downloading", pageNumber: page.pageNumber, total: pages.length });
         try {
-          Object.assign(page, await this.downloadPage(page, chapter, directory, signal));
+          Object.assign(page, await this.downloadPage(page, chapter, directory, signal, sourceAdapter));
         } catch (error) {
           if (error?.code === "aborted" || signal?.aborted) {
             page.status = "waiting";

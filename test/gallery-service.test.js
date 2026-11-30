@@ -11,6 +11,36 @@ const parser=new DOMParser();
 const images=(prefix,count,extra='')=>Array.from({length:count},(_,i)=>`<p><img src="/images/${prefix}${i+1}.webp" ${extra}></p>`).join('');
 const page=(html,url=base)=>({html,finalUrl:url});
 
+test('单张查看链接仅包装正文图片地址时不重复抓取详情页',async()=>{
+  const html=`<title>作品</title><article class="gallery">${Array.from({length:3},(_,i)=>{
+    const src=`https://images.test/${i}.jpg`;
+    return `<a href="/view?url=${encodeURIComponent(src)}"><img src="${src}"></a>`;
+  }).join('')}</article>`;
+  const result=await collectGallery(page(html),{parser,fetchPage:async()=>{throw Error('不应读取单张查看页')}});
+  assert.equal(result.complete,true,JSON.stringify(result.failures));
+  assert.equal(result.images.length,3);
+  assert.equal(result.detailPages,0);
+});
+
+for(const start of [1,2,3]) test(`从第${start}页开始按真实导航合并完整相册`,async()=>{
+  const build=n=>page(`<title>作品 | Page ${n}/3</title><article class="gallery">${images(`page-${n}-`,3)}</article>
+    <nav class="pagination">${n>1?`<a href="?page=${n-1}#top">&lt; Previous</a>`:''}<span class="current">${n}</span>${n<3?`<a href="?page=${n+1}">Next &gt;</a>`:''}</nav>`,`${base}?page=${n}`);
+  const seen=[];
+  const result=await collectGallery(build(start),{parser,fetchPage:async url=>{seen.push(url);return build(Number(new URL(url).searchParams.get('page')))}});
+  assert.equal(result.complete,true,JSON.stringify(result.failures));
+  assert.deepEqual(result.pages.map(p=>p.number),[1,2,3]);
+  assert.deepEqual(result.images.map(i=>i.sourcePageOrder),[1,1,1,2,2,2,3,3,3]);
+  assert.equal(seen.length,2);
+  assert.ok(seen.every(url=>!url.includes('#')));
+});
+
+test('当前页没有标题页码时，根据真实数字导航一致的参数识别输入页',async()=>{
+  const build=n=>page(`<title>作品</title><article class="gallery">${images(`n-${n}-`,3)}</article><nav class="pagination"><a href="?part=1">1</a><a href="?part=3">3</a></nav>`,`${base}?part=${n}`);
+  const result=await collectGallery(build(2),{parser,fetchPage:async url=>build(Number(new URL(url).searchParams.get('part')))});
+  assert.equal(result.complete,true,JSON.stringify(result.failures));
+  assert.deepEqual(result.pages.map(p=>p.number),[1,2,3]);
+});
+
 test('正文重复结构优先于推荐图，选择状态与顺序由统一条目表示',()=>{
   const html=`<title>作品 4 photos</title><header><img src="/logo.png"></header>
     <article class="post-content">${images('body-',4)}</article>

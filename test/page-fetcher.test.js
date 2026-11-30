@@ -98,6 +98,22 @@ test("HTTPS网址由主请求器直接请求，不经过代理", async () => {
   assert.match(result.html, /secure/);
 });
 
+test("Cloudflare 200 验证页不被当作正文，403 和 404 给出不同提示", async () => {
+  const responseFor = (status, body, headers = {}) => new Response(body, {
+    status, headers: { "Content-Type": "text/html", ...headers }
+  });
+  const cases = [
+    [responseFor(200, '<html><title>Just a moment...</title><form id="challenge-form"></form></html>', { Server: 'cloudflare' }), 'browser-verification'],
+    [responseFor(403, 'denied', { 'cf-ray': 'test' }), 'browser-verification'],
+    [responseFor(403, 'denied'), 'http-forbidden'],
+    [responseFor(404, 'missing'), 'page-not-found']
+  ];
+  for (const [response, code] of cases) {
+    const fetcher = new PageFetcher({ fetchImpl: async () => response });
+    await assert.rejects(fetcher.fetchHtml('https://example.org/photo'), error => error.code === code && /浏览器验证|拒绝|不存在/.test(error.message));
+  }
+});
+
 test("301/302跟随重定向并用最终URL解析相对图片和sourcePage", async (context) => {
   const server = await createPageServer();
   context.after(() => server.close());
@@ -113,7 +129,7 @@ test("404、500、超时和无法连接按类别报错", async (context) => {
   const server = await createPageServer();
   context.after(() => server.close());
   const fetcher = new PageFetcher({ timeoutMs: 30 });
-  await assert.rejects(fetcher.fetchHtml(`${server.baseUrl}/404`), (error) => error.code === "http-error" && error.status === 404);
+  await assert.rejects(fetcher.fetchHtml(`${server.baseUrl}/404`), (error) => error.code === "page-not-found" && error.status === 404 && /网页不存在/.test(error.message));
   await assert.rejects(fetcher.fetchHtml(`${server.baseUrl}/500`), (error) => error.code === "http-error" && error.status === 500);
   await assert.rejects(fetcher.fetchHtml(`${server.baseUrl}/slow`), (error) => error.code === "request-timeout");
   await assert.rejects(fetcher.fetchHtml("http://127.0.0.1:1/unreachable"), (error) => error.code === "connection-failed");

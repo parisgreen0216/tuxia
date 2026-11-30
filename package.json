@@ -1,6 +1,6 @@
 {
   "name": "tuxia",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "description": "图匣：网页图片采集、筛选与下载的 Windows 桌面工具",
   "main": "src/main/main.cjs",
@@ -10,17 +10,45 @@
     "test": "node test/run-tests.cjs",
     "test:electron": "electron test/electron-browser-smoke.cjs",
     "test:gallery:electron": "electron test/electron-gallery-smoke.cjs",
+    "icons:build": "node build/generate-icon.cjs",
+    "prepack:win": "npm run icons:build",
+    "pack:win": "electron-builder --dir --win --x64",
+    "predist:win": "npm run icons:build",
+    "dist:win": "electron-builder --win nsis --x64",
     "test:public": "node test/manual-public-smoke.cjs"
   },
   "engines": {
     "node": ">=22.12.0"
   },
   "devDependencies": {
-    "electron": "44.2.0"
+    "electron": "44.2.0",
+    "electron-builder": "26.18.0"
   },
   "dependencies": {
     "linkedom": "0.18.13",
     "probe-image-size": "7.4.0",
     "sharp": "0.34.5"
+  },
+  "build": {
+    "appId": "com.tuxia.desktop",
+    "productName": "图匣",
+    "executableName": "TuXia",
+    "artifactName": "图匣-v${version}-Setup.${ext}",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["index.html", "app.js", "style.css", "assets/tuxia-mark.png", "src/**/*", "package.json"],
+    "asar": true,
+    "asarUnpack": ["**/node_modules/sharp/**/*", "**/node_modules/@img/**/*"],
+    "win": { "icon": "build/icon.ico", "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "perMachine": false,
+      "allowElevation": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

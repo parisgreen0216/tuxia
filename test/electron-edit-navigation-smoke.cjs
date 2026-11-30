@@ -31,6 +31,9 @@ async function run() {
     await pause(50);
   }
   assert.equal(ready, true, '主界面已加载');
+  window.focus();
+  window.webContents.focus();
+  await pause(80);
   const input = await evaluate("(() => { const r=document.querySelector('#urlInput').getBoundingClientRect(); return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)} })()");
   window.webContents.sendInputEvent({ type:'mouseMove', ...input });
   window.webContents.sendInputEvent({ type:'mouseDown', button:'right', clickCount:1, ...input });

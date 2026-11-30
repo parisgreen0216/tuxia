@@ -2,4 +2,35 @@ node_modules/
 npm-debug.log*
 dist/
 out/
+build-cache/
 test/*.tap
+
+# Local installer archives and private acceptance output never enter Git history.
+/release-archive/
+*.exe
+*.blockmap
+*.log
+*.tmp
+*.part
+.env
+.env.*
+!.env.example
+.tuxia-*
+**/Cookies
+**/Cookies-journal
+**/Local Storage/
+**/Session Storage/
+
+# Machine-specific acceptance launchers and reports remain available locally.
+/scripts/*
+!/scripts/archive-release.cjs
+!/scripts/audit-soak-validity.cjs
+!/scripts/diagnose-comic-image.cjs
+!/scripts/audit-081-package.cjs
+!/scripts/verify-packaged-sharp.cjs
+!/scripts/run-final-gallery-matrix.cjs
+!/scripts/run-081-final.cjs
+/test/manual-bakamh-probe.cjs
+/test/manual-official-apply.cjs
+/test/native-image-click.cjs
+/test/打开排序测试.cmd

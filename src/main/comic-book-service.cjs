@@ -3,9 +3,19 @@ const path = require("node:path");
 const { ComicService, publicAnalysis } = require("./comic-service.cjs");
 const { ComicChapterDownloader, safePagePath, sameValidation, validateImageFile, hasExpectedPageSequence } = require("./comic-downloader.cjs");
 const { chapterDirectoryName, parseComicCatalog, parseComicChapter, sanitizeWindowsName } = require("./comic-parser.cjs");
+const { createHash } = require('node:crypto');
+const { ChapterSourceRegistry, isRoumanLoadingImage } = require('./chapter-sources.cjs');
 
 const TASK_VERSION = 2;
 const DEFAULT_MIN_FREE_BYTES = 256 * 1024 * 1024;
+async function officialStateForTask(root) {
+  const { OfficialChapters, readOfficialState } = require('./official-chapters.cjs');
+  // Test services may use an in-memory task directory. Real interrupted swaps recover first.
+  const journal = await fs.lstat(path.join(root, '.tuxia-official-swap.json')).then(() => true,
+    (error) => error.code === 'ENOENT' ? false : Promise.reject(error));
+  if (journal) return new OfficialChapters().open(root);
+  return readOfficialState(root);
+}
 
 function selectedOrdersFrom(value, count) {
   if (!Array.isArray(value) || !value.length) throw Object.assign(new Error("请选择至少一个章节"), { code: "invalid-chapter-selection" });
@@ -42,6 +52,7 @@ function chapterSummary(chapter) {
     discoveredPageCount: chapter.pages.length,
     successCount: chapter.pages.filter((page) => page.status === "success").length,
     failedPages,
+    failedCandidateCount: chapter.pages.filter((page) => page.status !== "success").reduce((sum, page) => sum + (page.candidates?.length ?? 0), 0),
     duplicatePages: chapter.duplicatePages ?? [],
     error: chapter.error ?? null,
     directory: chapter.directory
@@ -83,6 +94,7 @@ class ComicBookService extends ComicService {
       attemptsPerCandidate: 2,
       onProgress: progress
     }));
+    this.sourceRegistry = options.sourceRegistry ?? new ChapterSourceRegistry();
     this.activeBook = null;
     this.pauseRequested = false;
     this.pauseReason = null;
@@ -107,7 +119,8 @@ class ComicBookService extends ComicService {
       if (rootTask.work.catalogUrl !== catalog.catalogUrl) throw Object.assign(new Error("所选任务目录属于另一部作品"), { code: "comic-task-conflict" });
       return { workDirectory: root, existingTask: rootTask };
     }
-    const preferred = path.join(root, sanitizeWindowsName(catalog.workTitle, "漫画"));
+    const workName = sanitizeWindowsName(catalog.workTitle, "漫画");
+    const preferred = path.basename(root).toLowerCase() === workName.toLowerCase() ? root : path.join(root, workName);
     const existingTask = await this.taskStore.read(preferred);
     if (existingTask && existingTask.work.catalogUrl !== catalog.catalogUrl) {
       throw Object.assign(new Error("目标作品目录已有另一部漫画的任务文件，请更换保存位置"), { code: "comic-task-conflict" });
@@ -115,23 +128,45 @@ class ComicBookService extends ComicService {
     try {
       const stat = await this.fs.stat(preferred);
       if (!stat.isDirectory()) throw new Error("目标作品位置不是文件夹");
-      if (!existingTask) throw Object.assign(new Error("目标作品文件夹已存在，但没有可恢复的图匣任务文件"), { code: "comic-directory-conflict" });
+      if (!existingTask && !this.sourceRegistry.supportsCatalog(catalog.catalogUrl)) {
+        throw Object.assign(new Error("目标作品文件夹已存在，但没有可恢复的图匣任务文件"), { code: "comic-directory-conflict" });
+      }
     } catch (error) {
       if (error?.code !== "ENOENT") throw error;
     }
-    return { workDirectory: preferred, existingTask };
+    return { workDirectory: preferred, existingTask,
+      recoveringPlaceholderDirectory: !existingTask && await this.fs.stat(preferred).then(() => true, (error) => error.code === 'ENOENT' ? false : Promise.reject(error)) };
+  }
+
+  async checkPlaceholderRecovery(directory, catalog, selectedOrders) {
+    for (const order of selectedOrdersFrom(selectedOrders, catalog.chapters.length)) {
+      const chapter = catalog.chapters[order];
+      const chapterPath = safeChapterPath(directory, chapterDirectoryName(chapter));
+      let entries;
+      try { entries = await this.fs.readdir(chapterPath, { withFileTypes: true }); }
+      catch (error) { if (error.code === 'ENOENT') continue; throw error; }
+      for (const entry of entries) {
+        if (!/^\d{3,}\.(?:jpe?g|png|webp)$/i.test(entry.name)) continue;
+        if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(`章节存在非普通图片文件：${entry.name}`);
+        const bytes = await this.fs.readFile(path.join(chapterPath, entry.name));
+        if (!isRoumanLoadingImage({ sha256: createHash('sha256').update(bytes).digest('hex') })) {
+          throw new Error(`第${order + 1}話已有非 Loading 图片且任务记录缺失；为保护文件，请另选目录`);
+        }
+      }
+    }
   }
 
   async prepare(catalogUrl, rootDirectory) {
     const catalog = await this.identify(catalogUrl);
     const root = path.resolve(String(rootDirectory || ""));
     if (!(await this.fs.stat(root)).isDirectory()) throw new Error("漫画保存位置不是文件夹");
-    const { workDirectory, existingTask } = await this.resolveBookDirectory(root, catalog);
+    const { workDirectory, existingTask, recoveringPlaceholderDirectory } = await this.resolveBookDirectory(root, catalog);
     return {
       ok: true,
       ...publicAnalysis(catalog, null),
       workDirectory,
       existingTask: Boolean(existingTask),
+      recoveringPlaceholderDirectory,
       existingStatus: existingTask?.status ?? null,
       existingSelectedOrders: existingTask?.selectedOrders ?? null,
       completedChapters: existingTask?.chapters?.filter((chapter) => chapter.status === "complete").length ?? 0,
@@ -191,8 +226,21 @@ class ComicBookService extends ComicService {
   }
 
   async parseChapter(chapter) {
-    const page = await this.fetchHtmlWithRetries(chapter.url);
-    const parsed = await parseComicChapter(page.html, page.finalUrl, chapter.name);
+    const sourceAdapter = this.sourceRegistry.tryAdapter(chapter.url);
+    let parsed;
+    if (sourceAdapter) {
+      const source = await sourceAdapter.probe(chapter.url);
+      parsed = {
+        expectedPageCount: source.pageCount, discoveredPageCount: source.pageCount, pageCountConfirmed: true,
+        missingPages: [], duplicatePages: [], pages: source.pages.map((page) => ({
+          pageNumber: page.number, sourcePosition: page.number - 1, candidates: [page.url],
+          sourceKey: page.key, scrambled: page.scrambled, sourceAdapterId: source.adapterId
+        }))
+      };
+    } else {
+      const page = await this.fetchHtmlWithRetries(chapter.url);
+      parsed = await parseComicChapter(page.html, page.finalUrl, chapter.name);
+    }
     if (!parsed.pages.length) throw Object.assign(new Error("没有识别到正文图片页位"), { code: "comic-pages-not-found" });
     chapter.expectedPageCount = parsed.expectedPageCount;
     chapter.pageCountConfirmed = parsed.pageCountConfirmed;
@@ -204,9 +252,37 @@ class ComicBookService extends ComicService {
       ...(previous.get(item.pageNumber) ?? {}),
       candidates: item.candidates,
       sourcePosition: item.sourcePosition,
+      sourceKey: item.sourceKey ?? null,
+      scrambled: item.scrambled ?? false,
+      sourceAdapterId: item.sourceAdapterId ?? null,
       status: previous.get(item.pageNumber)?.status ?? "waiting",
       retryCount: previous.get(item.pageNumber)?.retryCount ?? 0
     }));
+  }
+
+  async auditRoumanPlaceholders(task) {
+    let changed = false;
+    for (const order of task.selectedOrders) {
+      const chapter = task.chapters[order];
+      if (!this.sourceRegistry.tryAdapter(chapter.url)) continue;
+      const directory = safeChapterPath(task.work.directory, chapter.directory);
+      for (const page of chapter.pages) {
+        if (page.status !== 'success' || !page.savedFile) continue;
+        let bytes;
+        try { bytes = await this.fs.readFile(safePagePath(directory, page)); }
+        catch { continue; }
+        if (!isRoumanLoadingImage({ sha256: createHash('sha256').update(bytes).digest('hex') })) continue;
+        page.status = 'failed';
+        page.error = '已保存的是 ROUMAN Loading 占位图，需重新获取';
+        chapter.status = 'incomplete';
+        chapter.error = '存在 Loading 占位图片';
+        changed = true;
+      }
+    }
+    if (changed) {
+      task.status = 'partial';
+      await this.taskStore.write(task.work.directory, task);
+    }
   }
 
   emit(task, phase, chapter = null, pageProgress = null) {
@@ -215,6 +291,8 @@ class ComicBookService extends ComicService {
 
   async runTask(task, options = {}) {
     if (this.activeBook) throw Object.assign(new Error("已有漫画任务正在运行"), { code: "comic-download-active" });
+    const officialState = await officialStateForTask(task.work.directory);
+    await this.auditRoumanPlaceholders(task);
     this.activeBook = task;
     this.pauseRequested = false;
     this.pauseReason = null;
@@ -225,6 +303,12 @@ class ComicBookService extends ComicService {
       for (const order of task.selectedOrders) {
         if (this.pauseRequested) break;
         const chapter = task.chapters[order];
+        const sourceAdapter = this.sourceRegistry.tryAdapter(chapter.url);
+        if (officialState.applied[order]) {
+          // An applied cross-site chapter is not part of the original-source retry job.
+          this.emit(task, "chapter-applied-skipped", chapter);
+          continue;
+        }
         if (options.retryIncomplete && !["incomplete", "failed"].includes(chapter.status)) continue;
         const chapterDirectory = safeChapterPath(task.work.directory, chapter.directory);
         try {
@@ -238,7 +322,7 @@ class ComicBookService extends ComicService {
           }
           await this.checkDiskSpace(task.work.directory);
           if (this.pauseRequested) break;
-          if (!chapter.pages.length || !chapter.pageCountConfirmed) {
+          if (sourceAdapter || !chapter.pages.length || !chapter.pageCountConfirmed) {
             chapter.status = "parsing";
             this.emit(task, "parsing", chapter);
             await this.parseChapter(chapter);
@@ -252,11 +336,14 @@ class ComicBookService extends ComicService {
           const result = await downloader.download({
             chapter,
             directory: chapterDirectory,
+            sourceAdapter,
             shouldPause: () => this.pauseRequested,
+            skipPage: (page) => Boolean(officialState.partial[order]?.[page.pageNumber]),
             beforePage: () => this.checkDiskSpace(task.work.directory),
-            onPageSettled: async () => {
+            onPageSettled: async (page) => {
               await this.taskStore.write(task.work.directory, task);
-              this.emit(task, "page", chapter);
+              this.emit(task, "page", chapter, { state: page.status, pageNumber: page.pageNumber,
+                savedFile: page.status === "success" ? page.savedFile : null, error: page.error ?? null });
             }
           });
           chapter.status = result.stopped ? "paused" : "verifying";
@@ -298,7 +385,8 @@ class ComicBookService extends ComicService {
     const catalog = await this.identify(catalogUrl);
     const root = path.resolve(String(rootDirectory || ""));
     if (!(await this.fs.stat(root)).isDirectory()) throw new Error("漫画保存位置不是文件夹");
-    const { workDirectory, existingTask } = await this.resolveBookDirectory(root, catalog);
+    const { workDirectory, existingTask, recoveringPlaceholderDirectory } = await this.resolveBookDirectory(root, catalog);
+    if (recoveringPlaceholderDirectory) await this.checkPlaceholderRecovery(workDirectory, catalog, selectedOrders);
     return this.runTask(this.createTask(catalog, workDirectory, existingTask, selectedOrders));
   }
 
@@ -320,16 +408,27 @@ class ComicBookService extends ComicService {
   async verifyBook(workDirectory) {
     if (this.activeBook) throw Object.assign(new Error("请先暂停当前漫画下载"), { code: "comic-download-active" });
     const task = await this.readTask(workDirectory);
+    const officialState = await officialStateForTask(task.work.directory);
     const checker = new ComicChapterDownloader({ fsPromises: this.fs });
     task.status = "verifying";
     await this.taskStore.write(task.work.directory, task);
     for (const order of task.selectedOrders) {
       const chapter = task.chapters[order];
+      if (officialState.applied[order]) {
+        // Keep historical original-source status. The formal replacement has its own record.
+        this.emit(task, "chapter-applied-skipped", chapter);
+        continue;
+      }
       const directory = safeChapterPath(task.work.directory, chapter.directory);
       try {
         const stat = await this.fs.lstat(directory);
         if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("章节保存位置不是普通文件夹");
         for (const page of chapter.pages) {
+          if (officialState.partial[order]?.[page.pageNumber]) {
+            page.status = "failed";
+            page.error = "用户已接受残缺图片；原始完整页仍未取得";
+            continue;
+          }
           try {
             if (!page.savedFile) {
               const existing = await checker.findExistingPageFiles(directory, page.pageNumber);
@@ -337,6 +436,9 @@ class ComicBookService extends ComicService {
               page.savedFile = existing[0];
             }
             const actual = await validateImageFile(safePagePath(directory, page));
+            if (this.sourceRegistry.tryAdapter(chapter.url) && isRoumanLoadingImage(actual)) {
+              throw new Error('已保存的是 ROUMAN Loading 占位图');
+            }
             if (!sameValidation(page.validation, actual)) throw new Error("文件与任务记录的大小、格式、尺寸或SHA-256不一致");
             page.validation = actual;
             page.status = "success";

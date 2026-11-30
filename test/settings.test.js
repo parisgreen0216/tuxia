@@ -11,11 +11,24 @@ test("保存目录配置可读取并可重复更新", async (context) => {
   const store = createSettingsStore(directory);
 
   const defaults = { maxSteps: 500, stepDelayMs: 600, stableRounds: 8 };
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: null, thumbnailSize: "small", scrollSettings: defaults, webpSaveMode: "jpg", readerWidth: 900 });
-  await store.write({ lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original" });
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: "D:\\摄影\\东京", thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original", readerWidth: 900 });
-  await store.write({ lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium" });
-  assert.deepEqual(await store.read(), { lastDownloadDirectory: "E:\\图片", thumbnailSize: "medium", scrollSettings: defaults, webpSaveMode: "jpg", readerWidth: 900 });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: null, hasChosenDownloadDirectory: false, thumbnailSize: "small", scrollSettings: defaults, webpSaveMode: "jpg", readerWidth: 900 });
+  await store.write({ lastDownloadDirectory: "D:\\摄影\\东京", hasChosenDownloadDirectory: true, thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original" });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: "D:\\摄影\\东京", hasChosenDownloadDirectory: true, thumbnailSize: "large", scrollSettings: { maxSteps: 1200, stepDelayMs: 900, stableRounds: 12 }, webpSaveMode: "original", readerWidth: 900 });
+  await store.write({ lastDownloadDirectory: "E:\\图片", hasChosenDownloadDirectory: true, thumbnailSize: "medium" });
+  assert.deepEqual(await store.read(), { lastDownloadDirectory: "E:\\图片", hasChosenDownloadDirectory: true, thumbnailSize: "medium", scrollSettings: defaults, webpSaveMode: "jpg", readerWidth: 900 });
+});
+
+test("旧设置路径没有明确选择标记时首页保持空状态，后续明确选择才恢复", async (context) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "tuxia-legacy-settings-test-"));
+  context.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const store = createSettingsStore(directory);
+  await store.write({ lastDownloadDirectory: "D:\\开发测试", webpSaveMode: "original" });
+  assert.equal((await store.read()).lastDownloadDirectory, null);
+  assert.equal((await createSettingsStore(directory).read()).hasChosenDownloadDirectory, false);
+  await store.write({ lastDownloadDirectory: "E:\\用户选择", hasChosenDownloadDirectory: true });
+  assert.equal((await createSettingsStore(directory).read()).lastDownloadDirectory, "E:\\用户选择");
+  await store.write({ lastDownloadDirectory: null, hasChosenDownloadDirectory: false });
+  assert.equal((await createSettingsStore(directory).read()).lastDownloadDirectory, null);
 });
 
 test("漫画阅读宽度默认900并持久化，非法值受限", async (context) => {

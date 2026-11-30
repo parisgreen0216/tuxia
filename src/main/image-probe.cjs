@@ -9,6 +9,8 @@ class ImageProbeService {
     this.generation = 0;
   }
 
+  cancel() { this.generation += 1; }
+
   async probeOne(value) {
     const request = typeof value === "string" ? { url: value, sourcePage: null } : value;
     const { url, sourcePage } = request;
@@ -56,6 +58,7 @@ class ImageProbeService {
         const index = cursor;
         cursor += 1;
         const result = await this.probeOne(uniqueRequests[index]);
+        if (generation !== this.generation) break;
         results[index] = result;
         completed += 1;
         this.onProgress({ requestId, completed, total: uniqueRequests.length, result });

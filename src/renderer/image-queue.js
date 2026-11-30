@@ -1,6 +1,13 @@
 import { getImageCategory } from "./image-model.js";
 import { applyCandidateProbe } from "./candidate-utils.js";
 
+export function pixelClassification(item, minWidth, minHeight) {
+  if (item.detailUnresolved) return 'unknown';
+  const source = item.candidates?.find(candidate => candidate.url === item.url && candidate.probeStatus === 'resolved');
+  if (!source || !Number.isFinite(source.actualWidth) || !Number.isFinite(source.actualHeight) || source.actualWidth <= 0 || source.actualHeight <= 0) return 'unknown';
+  return source.actualWidth >= minWidth && source.actualHeight >= minHeight ? 'matched' : 'filtered';
+}
+
 export class ImageQueue {
   constructor(entries = []) {
     this.items = [];
@@ -25,6 +32,7 @@ export class ImageQueue {
   setSelected(id, selected) {
     const item = this.getById(id);
     if (item) item.selected = Boolean(selected);
+    if (item) this.onManualSelect?.(item);
     return item;
   }
 
@@ -56,6 +64,7 @@ export class ImageQueue {
     const requests = new Map();
     for (const item of this.getAll()) {
       for (const candidate of item.candidates) {
+        if (candidate.probeStatus !== "pending") continue;
         if (!requests.has(candidate.url)) {
           requests.set(candidate.url, { url: candidate.url, sourcePage: item.sourcePage ?? null });
         }

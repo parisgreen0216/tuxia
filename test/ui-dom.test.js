@@ -42,11 +42,103 @@ function mouseEvent(window, type, options = {}) {
   return event;
 }
 
+test("新采集清除旧任务起始编号但保留用户手动设置", () => {
+  const { document, window, ui } = createHarness();
+  const input = document.querySelector('#startNumber');
+  ui.setDirectory({ directory: 'test', nextNumber: 1 });
+  ui.setGalleryTaskStatus({ status: 'cancelled', successCount: 2, total: 3, numberRange: { start: 1, end: 3 } });
+  ui.setDirectory({ directory: 'test', nextNumber: 4 }, false);
+  assert.equal(Number(input.value), 1);
+  ui.resetFilters();
+  ui.setDirectory({ directory: 'test', nextNumber: 4 }, false);
+  assert.equal(Number(input.value), 4);
+  input.value = 20;
+  input.dispatchEvent(new window.Event('input'));
+  ui.resetFilters();
+  ui.setDirectory({ directory: 'test', nextNumber: 7 }, false);
+  assert.equal(Number(input.value), 20);
+});
+
 function brushAcross(document, window, ids, repeatId = null) {
   document.querySelector(`.card[data-id="${ids[0]}"] .card-select-hit`).dispatchEvent(mouseEvent(window, "mousedown"));
   ids.slice(1).forEach((id) => document.querySelector(`.card[data-id="${id}"]`).dispatchEvent(mouseEvent(window, "mouseover")));
   if (repeatId) document.querySelector(`.card[data-id="${repeatId}"]`).dispatchEvent(mouseEvent(window, "mouseover"));
 }
+
+test("开始新采集时隐藏旧结果和本地缩略图，空队列明确提示没有图片", () => {
+  const { document, queue, ui } = createHarness();
+  ui.showComplete({ successCount: 3, failureCount: 0, failures: [], directory: "test", numberRange: { start: 1, end: 3 } });
+  ui.addGalleryThumbnail({ filename: "001.jpg" });
+  assert.equal(document.querySelector("#downloadComplete").classList.contains("hidden"), false);
+  ui.clearDownloadResult();
+  queue.replace([]);
+  ui.render();
+  assert.equal(document.querySelector("#downloadComplete").classList.contains("hidden"), true);
+  assert.equal(document.querySelector("#galleryRecent").classList.contains("hidden"), true);
+  assert.match(document.querySelector("#imageGrid").textContent, /没有识别到图片/);
+});
+
+test("限流后暂停相关主机远程卡片请求，重新渲染仍遵守等待期", () => {
+  const { document, ui } = createHarness();
+  ui.blockRateLimitedImages('example.com', Date.now() + 30000);
+  assert.equal(document.querySelector('.card[data-id="a"] .thumb').hasAttribute('src'), false);
+  ui.render();
+  assert.equal(document.querySelector('.card[data-id="b"] .thumb').hasAttribute('src'), false);
+});
+
+test("像素过滤使用已验证原图尺寸并保留未知项与原始选择", () => {
+  const { document, window, queue, ui } = createHarness();
+  const update = (id, width, height) => { const item = queue.getById(id); queue.applyProbeResult({ ok: true, url: item.url, width, height, format: id === 'b' ? 'webp' : 'jpg' }); };
+  update('a', 800, 600); update('b', 1600, 2400);
+  document.querySelector('#pixelEnabled').checked = true;
+  document.querySelector('#pixelEnabled').dispatchEvent(new window.Event('input'));
+  assert.deepEqual(ui.getDownloadSelection().map(x => x.id), ['b', 'c']);
+  assert.equal(queue.getById('a').selected, true);
+  assert.match(document.querySelector('#pixelStats').textContent, /符合 1 · 过滤 1 · 未知 1/);
+  document.querySelector('[data-format="WEBP"]').click();
+  assert.deepEqual(ui.getDownloadSelection().map(x => x.id), ['b']);
+  document.querySelector('[data-format="all"]').click();
+  assert.deepEqual(ui.getDownloadSelection().map(x => x.id), ['b', 'c']);
+  document.querySelector('[data-pixel="1500"]').click();
+  assert.equal(document.querySelector('#pixelWidth').value, '1500');
+  document.querySelector('[data-pixel="none"]').click();
+  assert.deepEqual(ui.getDownloadSelection().map(x => x.id), ['a', 'b', 'c']);
+});
+
+test("详情页关联失败时不能将缩略图探测尺寸冒充原图尺寸", () => {
+  const { document, window, queue } = createHarness();
+  const item = queue.getById('a'); item.detailUnresolved = true;
+  queue.applyProbeResult({ ok: true, url: item.url, width: 333, height: 500, format: 'png' });
+  document.querySelector('#pixelEnabled').checked = true;
+  document.querySelector('#pixelEnabled').dispatchEvent(new window.Event('input'));
+  assert.ok(document.querySelector('.card[data-id="a"]'));
+  assert.match(document.querySelector('.card[data-id="a"]').textContent, /尺寸未知/);
+});
+
+test("普通下载和相册任务有失败时均显示部分完成", () => {
+  const { document, ui } = createHarness();
+  const result = { successCount: 2, failureCount: 1, failures: [{ originalNumber: 2 }], directory: "test", numberRange: { start: 1, end: 3 }, preserveGaps: true };
+  ui.showComplete(result);
+  assert.equal(document.querySelector("#downloadComplete h3").textContent, "部分完成：2/3张");
+  ui.showComplete({ ...result, galleryTask: true, status: "partial", total: 3 });
+  assert.equal(document.querySelector("#downloadComplete h3").textContent, "部分完成：2/3张");
+  ui.showComplete({ ...result, successCount: 3, failureCount: 0, failures: [] });
+  assert.equal(document.querySelector("#downloadComplete h3").textContent, "下载完成");
+});
+
+test("图片卡片主体而非仅拖动手柄可以发起排序", () => {
+  const { document, window, queue } = createHarness();
+  const source = document.querySelector('.card[data-id="a"]');
+  const target = document.querySelector('.card[data-id="c"]');
+  const dataTransfer = { setData() {}, effectAllowed: "", dropEffect: "" };
+  source.querySelector('.card-body').dispatchEvent(mouseEvent(window, "mousedown"));
+  const start = mouseEvent(window, "dragstart", { dataTransfer });
+  source.dispatchEvent(start);
+  assert.equal(start.defaultPrevented, false);
+  target.dispatchEvent(mouseEvent(window, "dragover", { dataTransfer }));
+  target.dispatchEvent(mouseEvent(window, "drop", { dataTransfer }));
+  assert.notDeepEqual(queue.getAll().map(item => item.id), ["a", "b", "c"]);
+});
 
 test("套图摘要显示分页与候选实测状态，后台探测只更新文本不重建卡片", () => {
   const { document, queue, ui } = createHarness();
@@ -166,7 +258,7 @@ test("预览显示当前队列图片、前后导航并同步取消选择", () =>
   document.querySelector('.card[data-id="b"] .thumb').dispatchEvent(new window.Event("click", { bubbles: true }));
   assert.equal(document.querySelector("#imagePreview").classList.contains("hidden"), false);
   assert.match(document.querySelector("#previewSequence").textContent, /#002/);
-  assert.equal(document.querySelector("#previewDimensions").textContent, "1201 × 800");
+  assert.equal(document.querySelector("#previewDimensions").textContent, "尺寸未知");
   assert.match(document.querySelector("#previewFlags").textContent, /可能不是原图/);
 
   document.querySelector("#previewNextBtn").dispatchEvent(new window.Event("click", { bubbles: true }));

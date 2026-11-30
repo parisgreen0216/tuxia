@@ -4,6 +4,7 @@ import { getFormatFromUrl, toAbsoluteUrl } from "./url-utils.js";
 export const SMALL_IMAGE_MAX_LONG_EDGE = 800;
 
 const SOURCE_PRIORITY = Object.freeze({
+  "detail-image": 65,
   "anchor-image": 60,
   "picture-source": 50,
   srcset: 45,

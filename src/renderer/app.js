@@ -1,7 +1,9 @@
 import { collectImagesFromHtml } from "./collector.js";
 import { collectGallery } from "./gallery-service.js";
+import { is8seListingUrl } from "./gallery-8se.js";
 import { createComicUI } from "./comic-ui.js";
 import { createReaderUI } from "./reader-ui.js";
+import { createInspectorUI } from "./inspector-ui.js";
 import {
   browserBack,
   browserForward,
@@ -34,21 +36,69 @@ import {
   resolveDownloadFailures,
   retryDownloadFailures,
   setWebpSaveMode,
-  startFolderDownload
+  startFolderDownload,
+  startGalleryDownload,
+  pauseGalleryDownload,
+  cancelGalleryDownload,
+  getGalleryDownloadStatus
 } from "./downloader.js";
 import { ImageQueue } from "./image-queue.js";
+import { createContentDedupUI } from './content-dedup-ui.js';
+import { createSimilarityUI } from './image-similarity-ui.js';
 import { onImageProbeProgress, probeImageCandidates } from "./image-probe.js";
-import { fetchPageHtml } from "./page-fetcher.js";
+import { fetchPageHtml, fetch8sePageHtml } from "./page-fetcher.js";
 import { createUI } from "./ui.js";
 import { normalizeUrl } from "./url-utils.js";
+import { belongsToDownloadRequest } from "./download-progress-scope.js";
 
 const queue = new ImageQueue();
 const ui = createUI(queue);
 let currentResult = null;
+let activeDownloadRequestId = null;
 let activeProbeRequestId = null;
 let currentSourceUrl = null;
 let currentGalleryAnalysis = null;
 let collectionGeneration = 0;
+let pendingProbe = null;
+let savedResumeTask = null;
+const contentDedup = createContentDedupUI(queue,ui,()=>currentSourceUrl || queue.getAll()[0]?.sourcePage);
+const similarityUI=createSimilarityUI(queue,ui,contentDedup,()=>currentSourceUrl||queue.getAll()[0]?.sourcePage);
+function chooseSavedTask(tasks, allowNew = false) {
+  return new Promise(resolve => {
+    const dialog = document.createElement('dialog');
+    dialog.style.cssText = 'background:#151518;color:#eee;border:1px solid #444;border-radius:12px;padding:20px;max-width:680px;width:85%;max-height:80vh;overflow:auto';
+    const title = document.createElement('h3'); title.textContent = '选择未完成的下载任务'; dialog.append(title);
+    for (const task of tasks) {
+      const row = document.createElement('div'); row.style.cssText = 'padding:12px 0;border-bottom:1px solid #444';
+      const label = document.createElement('div');
+      label.textContent = `${task.title || task.galleryUrl} · ${task.createdAt ? new Date(task.createdAt).toLocaleString() : '时间未知'} · ${task.directory} · ${task.successCount}/${task.total}张 · 编号 ${task.numberRange.start}–${task.numberRange.end} · ${task.status}`;
+      const button = document.createElement('button'); button.className = 'btn ghost compact'; button.textContent = '继续此任务';
+      button.onclick = () => finish(task); row.append(label, button); dialog.append(row);
+    }
+    if (allowNew) { const button = document.createElement('button'); button.className = 'btn ghost compact'; button.textContent = '开始新任务'; button.onclick = () => finish('new'); dialog.append(button); }
+    const cancel = document.createElement('button'); cancel.className = 'btn ghost compact'; cancel.textContent = '取消'; cancel.onclick = () => finish(null); dialog.append(cancel);
+    const finish = value => { dialog.close(); dialog.remove(); resolve(value); };
+    dialog.addEventListener('cancel', event => { event.preventDefault(); finish(null); });
+    document.body.append(dialog); dialog.showModal();
+  });
+}
+
+async function resumeSavedTask(task) {
+  savedResumeTask = task;
+  queue.replace([]); ui.clearDownloadResult(); ui.setGallerySummary(null); ui.render();
+  ui.setTitle(task.title || '继续未完成任务'); ui.showResults(); ui.setBusy(true); ui.setGalleryRunning(true);
+  activeDownloadRequestId = crypto.randomUUID();
+  let pausedResult = null;
+  try {
+    const result = await window.tuxiaDesktop.resumeGalleryDownload(task.taskId, activeDownloadRequestId);
+    activeDownloadRequestId = null;
+    if (!result.ok) { showDownloadError(result); return; }
+    if (['paused', 'cancelled'].includes(result.status)) pausedResult = result;
+    ui.setDirectory(await getDownloadDirectory());
+    if (!pausedResult) { savedResumeTask = null; currentResult = result; ui.showComplete(result); ui.setGalleryTaskStatus(result); }
+  } catch (error) { ui.showError(error?.message || '恢复任务失败'); }
+  finally { ui.setGalleryRunning(false); ui.setBusy(false); if (pausedResult) ui.showGalleryPaused(pausedResult); }
+}
 let screenBeforeBrowser = "hero";
 const browserCaptures = new BrowserCaptureQueue();
 let fullPageAddedKeys = new Set();
@@ -97,7 +147,12 @@ async function startImageProbing() {
 }
 
 async function startCollection(rawUrl, { ordinary = false } = {}) {
+  similarityUI.reset();
+  await contentDedup.reset();
   const generation = ++collectionGeneration;
+  savedResumeTask = null;
+  activeProbeRequestId = null;
+  pendingProbe = null;
   let targetUrl;
   try {
     targetUrl = normalizeUrl(rawUrl);
@@ -107,10 +162,14 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
     return;
   }
 
+  currentResult = null;
+  activeDownloadRequestId = crypto.randomUUID();
+  ui.clearDownloadResult();
   ui.showLoading();
   ui.hideCollectionFailure();
   try {
-    const page = await fetchPageHtml(targetUrl);
+    const galleryFetch = !ordinary && is8seListingUrl(targetUrl) ? fetch8sePageHtml : fetchPageHtml;
+    const page = await galleryFetch(targetUrl);
     if (generation !== collectionGeneration) return;
     currentSourceUrl = page.finalUrl;
     let result;
@@ -120,14 +179,21 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
     } else {
       try {
         const gallery = await collectGallery(page, {
-          fetchPage: fetchPageHtml,
-          onProgress: ({ current, total }) => ui.setLoadingHint(`正在核对分页 ${current} / ${total}`)
+          fetchPage: galleryFetch,
+          probeDetails: async (requests) => {
+            const response = await probeImageCandidates(requests, `gallery-detail-${generation}`);
+            if (!response.ok || response.canceled) throw new Error("图片尺寸探测未完成");
+            return response.results;
+          },
+          onProgress: ({ current, total }) => ui.setLoadingHint(`正在核对分页 ${current} / ${total}`),
+          onDetailProgress: ({ current, total }) => ui.setLoadingHint(`正在读取图片详情 ${current} / ${total}`)
         });
         if (generation !== collectionGeneration) return;
         if (!gallery.images.length) throw new Error("没有可识别的正文图片");
         result = gallery;
         currentGalleryAnalysis = gallery;
       } catch (error) {
+        if (is8seListingUrl(page.finalUrl)) throw error;
         result = collectImagesFromHtml(page.html, page.finalUrl);
         currentGalleryAnalysis = {
           ...result, pages: [{ number: 1, url: page.finalUrl, count: result.images.length }],
@@ -143,16 +209,24 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
     ui.resetFilters();
     ui.render();
     ui.showResults();
-    startImageProbing();
+    if (currentGalleryAnalysis?.detailPages) {
+      getGalleryDownloadStatus(page.finalUrl, activeDownloadRequestId).then((status) => {
+        if (generation === collectionGeneration && status.ok) ui.setGalleryTaskStatus(status.task);
+      }).catch(() => {});
+    }
+    const probe = startImageProbing();
+    pendingProbe = probe;
+    probe.finally(() => { if (pendingProbe === probe) pendingProbe = null; });
   } catch (error) {
     if (generation !== collectionGeneration) return;
     ui.showHero();
-    const message = error?.message || "收图失败";
-    ui.showCollectionFailure(message);
+    ui.showCollectionFailure(error);
   }
 }
 
 async function enterBrowserMode(rawUrl = currentSourceUrl) {
+  similarityUI.reset();
+  await contentDedup.reset();
   let targetUrl = null;
   if (String(rawUrl ?? "").trim()) {
     try { targetUrl = normalizeUrl(rawUrl); }
@@ -176,6 +250,8 @@ async function finishBrowserCollection() {
   browserUI.hide();
   queue.replace(items);
   currentResult = null;
+  activeDownloadRequestId = null;
+  ui.clearDownloadResult();
   currentGalleryAnalysis = null;
   ui.setTitle("浏览器采集结果");
   ui.setGallerySummary(null);
@@ -200,7 +276,7 @@ async function returnFromBrowser(home = false) {
 async function chooseDirectory() {
   try {
     const info = await chooseDownloadDirectory();
-    if (!info.canceled) ui.setDirectory(info);
+    if (!info.canceled) { ui.clearGalleryThumbnails(); ui.setDirectory(info); }
     return info;
   } catch (error) {
     ui.showError(error?.message || "无法选择保存目录");
@@ -222,11 +298,21 @@ async function downloadSelected(items, startNumber) {
     ui.showError("起始编号必须是大于 0 的整数");
     return;
   }
+  if (currentGalleryAnalysis?.requiresVerifiedDetails && !currentGalleryAnalysis.complete) {
+    ui.showError("相册分页或大图详情尚未完整识别。请稍后重试，当前不会把预览缩略图当作完整套图下载。");
+    return;
+  }
   if (currentGalleryAnalysis && !currentGalleryAnalysis.complete
     && !ui.confirm("套图识别结果不完整或与网页标称数量不符。当前只会下载列表中已选择的图片，是否继续？")) return;
 
   ui.setBusy(true);
+  let pausedGalleryResult = null;
   try {
+    if (pendingProbe) {
+      await pendingProbe;
+      items = ui.getDownloadSelection();
+    }
+    if (!items.length) { ui.showError('没有符合当前条件的已选图片'); return; }
     let directoryInfo = ui.getDirectoryInfo();
     if (!directoryInfo.available) {
       directoryInfo = await chooseDirectory();
@@ -236,19 +322,43 @@ async function downloadSelected(items, startNumber) {
     try {
       directoryInfo = await getDownloadDirectory();
       ui.setDirectory(directoryInfo, false);
+      startNumber = Number(document.querySelector('#startNumber').value);
     } catch (error) {
       ui.showError(error?.message || "无法检查保存目录");
       return;
     }
-    if (directoryInfo.hasNonstandardFiles && !ui.confirm("当前目录中存在非标准命名文件，图匣将只根据纯数字文件计算起始编号，是否继续？")) return;
+    let matchingGalleryTask = null;
+    const sourceUrl = currentSourceUrl || items[0].sourcePage || items[0].url;
+    {
+      const status = await window.tuxiaDesktop.listGalleryDownloads(sourceUrl);
+      if (!status.ok) { showDownloadError(status); return; }
+      if (status.tasks.length) {
+        const chosen = await chooseSavedTask(status.tasks, true);
+        if (!chosen) return;
+        if (chosen !== 'new') { ui.setBusy(false); await resumeSavedTask(chosen); return; }
+        startNumber = directoryInfo.nextNumber;
+      }
+    }
+    if (directoryInfo.hasNonstandardFiles && !matchingGalleryTask
+      && !ui.confirm("当前目录中存在非标准命名文件，图匣将只根据纯数字文件计算起始编号，是否继续？")) return;
 
-    let result = await startFolderDownload(items, startNumber);
+    activeDownloadRequestId = crypto.randomUUID();
+    ui.setGalleryRunning(true);
+    let result = await startGalleryDownload(sourceUrl, currentGalleryAnalysis?.title || document.querySelector('#pageTitle').textContent, items, startNumber, activeDownloadRequestId, contentDedup.getCacheId());
+    if(result.ok)contentDedup.transferred();
+    activeDownloadRequestId = null;
+    ui.setGalleryRunning(false);
     if (!result.ok) {
       showDownloadError(result);
       return;
     }
 
-    if (result.failureCount > 0) {
+    if (result.galleryTask && ["paused", "cancelled"].includes(result.status)) {
+      pausedGalleryResult = result;
+      return;
+    }
+
+    if (result.failureCount > 0 && !result.galleryTask) {
       const preserveGaps = ui.confirm(`有 ${result.failureCount} 张图片最终下载失败，是否保留失败图片对应的编号空位？`);
       result = await resolveDownloadFailures(result.jobId, preserveGaps);
       if (!result.ok) {
@@ -257,17 +367,21 @@ async function downloadSelected(items, startNumber) {
       }
     }
 
+    ui.setDirectory(await getDownloadDirectory());
     currentResult = result;
     ui.showComplete(result);
-    ui.setDirectory(await getDownloadDirectory());
+    if (result.galleryTask) ui.setGalleryTaskStatus(result);
   } catch (error) {
     ui.showError(error?.message || "下载失败");
   } finally {
+    ui.setGalleryRunning(false);
     ui.setBusy(false);
+    if (pausedGalleryResult) { savedResumeTask = pausedGalleryResult; ui.showGalleryPaused(pausedGalleryResult); }
   }
 }
 
 async function retryFailures() {
+  if (currentResult?.galleryTask) { await resumeSavedTask(currentResult); return; }
   if (!currentResult?.jobId) return;
   ui.setBusy(true);
   try {
@@ -276,9 +390,9 @@ async function retryFailures() {
       showDownloadError(result);
       return;
     }
+    ui.setDirectory(await getDownloadDirectory());
     currentResult = result;
     ui.showComplete(result);
-    ui.setDirectory(await getDownloadDirectory());
   } catch (error) {
     ui.showError(error?.message || "重试失败");
   } finally {
@@ -291,11 +405,16 @@ async function openDirectory() {
   if (!result.ok) showDownloadError(result);
 }
 
-const comicUI = createComicUI();
-const readerUI = createReaderUI();
+let inspectorUI;
+const comicUI = createComicUI({ onInspect: (options) => inspectorUI.open(options) });
+const readerUI = createReaderUI({ onInspect: (options) => inspectorUI.open(options) });
+inspectorUI = createInspectorUI({ readerUI, comicUI });
 
 async function goHome() {
   if (ui.isBusy() || comicUI.isRunning()) return;
+  similarityUI.reset();
+  await contentDedup.reset();
+  if (inspectorUI.isActive()) await inspectorUI.close();
   if (browserUI.isActive() && !await returnFromBrowser(true)) return;
   if (document.body.classList.contains("reader-active") && !await readerUI.goHome()) return;
   if (!document.querySelector("#comicWorkspace").classList.contains("hidden")) comicUI.goHome();
@@ -309,6 +428,20 @@ ui.bind({
   onHome: goHome,
   onChooseDirectory: chooseDirectory,
   onDownload: downloadSelected,
+  onPauseGallery: async () => {
+    const result = await pauseGalleryDownload();
+    if (!result.ok) ui.showError(result.error?.message || "无法暂停相册下载");
+  },
+  onCancelGallery: async () => {
+    const result = await cancelGalleryDownload();
+    if (!result.ok) ui.showError(result.error?.message || "无法取消相册下载");
+    else if (result.galleryTask) ui.showGalleryPaused(result);
+  },
+  onResumeGallery: () => {
+    if (savedResumeTask) { resumeSavedTask(savedResumeTask); return; }
+    const items = queue.getSelected();
+    downloadSelected(items, Number(document.querySelector("#startNumber").value));
+  },
   onRetryFailures: retryFailures,
   onOpenDirectory: openDirectory,
   onThumbnailSizeChange: (size) => window.tuxiaDesktop.setThumbnailSize(size),
@@ -330,6 +463,15 @@ document.querySelector("#browserModeBtn").addEventListener("click", () => enterB
 document.querySelector("#plainModeHeroBtn").addEventListener("click", () => startCollection(document.querySelector("#urlInput").value, { ordinary: true }));
 document.querySelector("#plainModeResultsBtn").addEventListener("click", () => startCollection(currentSourceUrl, { ordinary: true }));
 document.querySelector("#browserModeHeroBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));
+document.querySelector('#resumeSavedGalleryBtn').addEventListener('click', async () => {
+  try {
+    let info = ui.getDirectoryInfo(); if (!info.available) info = await chooseDirectory(); if (!info?.available) return;
+    const result = await window.tuxiaDesktop.listGalleryDownloads();
+    if (!result.ok) { showDownloadError(result); return; }
+    if (!result.tasks.length) { ui.showError('当前保存目录没有未完成任务'); return; }
+    const task = await chooseSavedTask(result.tasks); if (task) await resumeSavedTask(task);
+  } catch (error) { ui.showError(error?.message || '无法读取任务'); }
+});
 window.tuxiaDesktop.getAppVersion().then((version) => { document.querySelector("#appVersion").textContent = `v${version}`; }).catch(() => {});
 
 onBrowserState((state) => {
@@ -376,6 +518,11 @@ onBrowserFullPageCapture((result) => {
 onBrowserAssistState((state) => browserUI.setAssistState(state));
 
 onDownloadProgress((progress) => {
+  if (!belongsToDownloadRequest(progress, activeDownloadRequestId)) return;
+  if (progress.state === 'rate-limited') ui.blockRateLimitedImages(progress.rateLimitHost, progress.retryAt);
+  if (progress.state === "gallery-thumbnail" || progress.state === "gallery-thumbnail-error") {
+    ui.addGalleryThumbnail(progress); return;
+  }
   if (progress.itemId) queue.setStatus(progress.itemId, progress.state, progress.error ?? null);
   ui.showProgress(progress);
 });

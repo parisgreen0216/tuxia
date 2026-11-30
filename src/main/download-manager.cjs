@@ -23,6 +23,18 @@ class DownloadError extends Error {
   }
 }
 
+function safeDownloadError(error) {
+  const hidden = String(error?.message || "下载失败")
+    .replace(/https?:\/\/\S+/g, "[URL已隐藏]").slice(0, 160);
+  const first = error?.cause;
+  const cause = first?.code ? first : first?.errors?.find?.((item) => item?.code) || first?.cause || first;
+  const type = typeof cause?.name === "string" && /^[A-Za-z]+Error$/.test(cause.name) ? cause.name : null;
+  const code = typeof cause?.code === "string" && /^[A-Z_0-9-]{2,48}$/.test(cause.code) ? cause.code : null;
+  const syscall = typeof cause?.syscall === "string" && /^[A-Za-z0-9_]{2,48}$/.test(cause.syscall) ? cause.syscall : null;
+  const details = [type, code, syscall].filter(Boolean).join("/");
+  return `${hidden}${details ? ` [${details}]` : ""}`;
+}
+
 function publicEntry(entry) {
   return {
     id: entry.id,
@@ -34,6 +46,8 @@ function publicEntry(entry) {
     status: entry.status,
     attempts: entry.attempts,
     error: entry.error,
+    errorCode: entry.errorCode,
+    retryAfterMs: entry.retryAfterMs,
     dynamicWebpPreserved: Boolean(entry.dynamicWebpPreserved)
   };
 }
@@ -93,6 +107,9 @@ class DownloadManager {
     this.onProgress = options.onProgress ?? (() => {});
     this.webpConverter = options.webpConverter ?? createWebpConverter();
     this.resolveDownloadedExtension = options.resolveDownloadedExtension ?? null;
+    this.detectActualExtension = options.detectActualExtension ?? null;
+    this.resolveCached = options.resolveCached ?? null;
+    this.stopOnRateLimit = Boolean(options.stopOnRateLimit);
     this.jobs = new Map();
     this.active = false;
   }
@@ -121,7 +138,7 @@ class DownloadManager {
     }
   }
 
-  async start({ directory, startNumber, items, webpSaveMode = "jpg" }) {
+  async start({ directory, startNumber, items, webpSaveMode = "jpg", jobId = null }) {
     if (this.active) throw new DownloadError("已有下载正在进行", "download-active");
     if (!directory || !Array.isArray(items) || items.length === 0) {
       throw new DownloadError("缺少保存目录或待下载图片", "invalid-request");
@@ -132,7 +149,7 @@ class DownloadManager {
       const plan = createDownloadPlan(items, startNumber, { webpSaveMode: normalizedWebpSaveMode });
       await this.assertNoKnownConflicts(directory, plan);
       const job = {
-        id: crypto.randomUUID(),
+        id: jobId || crypto.randomUUID(),
         directory,
         startNumber,
         webpSaveMode: normalizedWebpSaveMode,
@@ -183,7 +200,10 @@ class DownloadManager {
         this.emit(job, entry, "downloaded");
         return;
       } catch (error) {
-        entry.error = error?.message || "下载失败";
+        entry.error = safeDownloadError(error);
+        entry.errorCode = error?.code || null;
+        entry.retryAfterMs = error?.retryAfterMs ?? null;
+        if (this.stopOnRateLimit && error?.code === "rate-limited") break;
         if (error?.code === "filename-conflict") break;
         if (attempt < this.maxAttempts) {
           await new Promise((resolve) => setTimeout(resolve, attempt * 250));
@@ -202,7 +222,21 @@ class DownloadManager {
     let convertedPartPath = null;
 
     try {
-      const response = await this.fetch(entry.url, {
+      const cached = this.resolveCached ? await this.resolveCached(entry) : null;
+      let response;
+      partPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}.part`);
+      if (cached) {
+        await this.fsPromises.copyFile(cached.file, partPath, this.fs.constants.COPYFILE_EXCL);
+        const digest = crypto.createHash('sha256');
+        for await (const chunk of this.fs.createReadStream(partPath)) digest.update(chunk);
+        if (digest.digest('hex') !== cached.sha256) {
+          await this.fsPromises.unlink(partPath).catch(() => {});
+          partPath = null;
+        }
+      }
+      if (!partPath) partPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}.part`);
+      if (!cached || !(await this.fsPromises.stat(partPath).then(() => true, () => false))) {
+      response = await this.fetch(entry.url, {
         redirect: "follow",
         signal: controller.signal,
         headers: {
@@ -211,16 +245,25 @@ class DownloadManager {
           ...(entry.sourcePage ? { Referer: entry.sourcePage } : {})
         }
       });
+      if (response.status === 429 && this.stopOnRateLimit) {
+        const raw = response.headers.get("retry-after");
+        const seconds = raw && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) * 1000 : null;
+        const date = raw && seconds === null ? Date.parse(raw) : NaN;
+        const delay = seconds !== null ? seconds : Number.isFinite(date) ? Math.max(0, date - Date.now()) : 60_000;
+        throw new DownloadError("网站请求过于频繁，已暂停下载", "rate-limited", { retryAfterMs: Math.min(Math.max(delay, 1000), Number.MAX_SAFE_INTEGER - Date.now()) });
+      }
       if (!response.ok) throw new DownloadError(`HTTP ${response.status}`, "http-error");
       if (!response.body) throw new DownloadError("服务器未返回图片内容", "empty-response");
-
-      const responseExtension = this.resolveDownloadedExtension ? null : resolveResponseExtension(response, entry);
-      partPath = path.join(job.directory, `.tuxia-${job.id}-${entry.queueIndex}-${attempt}.part`);
 
       await pipeline(
         Readable.fromWeb(response.body),
         this.fs.createWriteStream(partPath, { flags: "wx" })
       );
+      }
+
+      let responseExtension = this.resolveDownloadedExtension || this.detectActualExtension ? null : resolveResponseExtension(response, entry);
+
+      if (this.detectActualExtension) responseExtension = await this.detectActualExtension(partPath);
 
       let completedPartPath = partPath;
       let extension = this.resolveDownloadedExtension
@@ -240,7 +283,7 @@ class DownloadManager {
 
       const filename = `${formatNumber(entry.assignedNumber)}.${extension}`;
       const finalPath = path.join(job.directory, filename);
-      if (this.resolveDownloadedExtension) await this.assertNoKnownConflicts(job.directory, [entry]);
+      if (this.resolveDownloadedExtension || this.detectActualExtension) await this.assertNoKnownConflicts(job.directory, [entry]);
       try {
         await this.fsPromises.access(finalPath);
         throw new DownloadError(`文件已存在：${filename}`, "filename-conflict");
@@ -353,5 +396,6 @@ module.exports = {
   DownloadError,
   DownloadManager,
   resolveResponseExtension,
-  summarize
+  summarize,
+  safeDownloadError
 };
