@@ -102,14 +102,17 @@ class GalleryTaskService {
     return new ContentCache(root, { fetchImpl: manager.fetch, rateLimits: () => this.rateLimits(), setRateLimit: (host, until) => this.setRateLimit(host, until) });
   }
 
-  async candidateCache(galleryUrl, items, {create=true,preview=false}={}) {
+  async candidateCache(galleryUrl, items, {create=true,preview=false,extend=false,reuseId=null}={}) {
     if(!this.cacheRoot)return null;
     const operation=this.cacheRegistration.catch(()=>{}).then(async()=>{
-      const matches=(owner)=>items.every(item=>(owner.items||[]).some(old=>old.url===item.url&&old.sourcePage===(item.sourcePage||galleryUrl)));
+      const normalized=items.map(item=>({url:ensureHttp(item.url),sourcePage:ensureHttp(item.sourcePage||galleryUrl)}));
+      const matches=(owner)=>normalized.every(item=>(owner.items||[]).some(old=>old.url===item.url&&old.sourcePage===item.sourcePage));
       for(const id of new Set([...this.pendingCaches.values(),...this.candidateCacheIds])) {
         try {const owner=JSON.parse(await fs.readFile(path.join(this.cacheRoot,id,'owner.json'),'utf8'));
-          if(!owner.taskId&&owner.galleryUrl===galleryUrl&&matches(owner)&&(!create||preview||owner.kind==='preview-candidates')&&await this.cacheFor(id,galleryUrl)) {
-            if(preview&&owner.kind!=='preview-candidates'){owner.kind='preview-candidates';const file=path.join(this.cacheRoot,id,'owner.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(owner),{flag:'wx'});await fs.rename(tmp,file);}
+          const expandable=preview&&extend&&owner.kind==='preview-candidates';
+          const retarget=expandable&&id===reuseId&&new URL(owner.galleryUrl).origin===new URL(galleryUrl).origin&&owner.context===await this.cacheContext(galleryUrl,this.networkFor(galleryUrl));
+          if(!owner.taskId&&(owner.galleryUrl===galleryUrl||retarget)&&(matches(owner)||expandable)&&(!create||preview||owner.kind==='preview-candidates')&&await this.cacheFor(id,owner.galleryUrl)) {
+            if(preview&&(owner.galleryUrl!==galleryUrl||owner.kind!=='preview-candidates'||!matches(owner))){owner.kind='preview-candidates';owner.galleryUrl=galleryUrl;owner.network=this.networkFor(galleryUrl);owner.items=[...new Map([...(owner.items||[]),...normalized].map(item=>[JSON.stringify([item.url,item.sourcePage]),item])).values()];owner.signature=this.cacheSignature(galleryUrl,owner.items);const file=path.join(this.cacheRoot,id,'owner.json'),tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(owner),{flag:'wx'});await fs.rename(tmp,file);}
             this.pendingCaches.set(this.cacheSignature(galleryUrl,items),id);return id;
           }
         }catch{}
@@ -117,7 +120,6 @@ class GalleryTaskService {
       if(!create)return null;
       const id=crypto.randomUUID(),root=path.join(this.cacheRoot,id),network=this.networkFor(galleryUrl);
       await fs.mkdir(root,{recursive:true});
-      const normalized=items.map(item=>({url:ensureHttp(item.url),sourcePage:ensureHttp(item.sourcePage||galleryUrl)}));
       await fs.writeFile(path.join(root,'owner.json'),JSON.stringify({owner:'tuxia-content-cache-v1',kind:preview?'preview-candidates':'content-check',id,galleryUrl,signature:this.cacheSignature(galleryUrl,normalized),items:normalized,network,createdAt:Date.now(),context:await this.cacheContext(galleryUrl,network)}),{flag:'wx'});
       this.candidateCacheIds.add(id);this.pendingCaches.set(this.cacheSignature(galleryUrl,normalized),id);return id;
     });

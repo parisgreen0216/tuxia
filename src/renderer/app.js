@@ -64,7 +64,7 @@ let pendingProbe = null;
 let savedResumeTask = null;
 const contentDedup = createContentDedupUI(queue,ui,()=>currentSourceUrl || queue.getAll()[0]?.sourcePage);
 const similarityUI=createSimilarityUI(queue,ui,contentDedup,()=>currentSourceUrl||queue.getAll()[0]?.sourcePage);
-window.tuxiaDesktop?.onBrowserPreviewState?.(state=>ui.previewState(state));
+window.tuxiaDesktop?.onBrowserPreviewState?.(state=>{ui.previewState(state);browserUI.previewState(state);});
 async function resetBrowserPreviews(){ui.setPreviewSources();await window.tuxiaDesktop?.registerBrowserPreviews?.({items:[]});}
 async function configureBrowserPreviews(){
   if(!window.tuxiaDesktop?.registerBrowserPreviews)return;
@@ -99,6 +99,7 @@ async function resumeSavedTask(task) {
   savedResumeTask = task;
   currentSourceUrl=task.galleryUrl;
   queue.replace([]); ui.clearDownloadResult(); ui.setGallerySummary(null); ui.render();
+  ui.setRestoredGalleryTask(task);
   ui.setTitle(task.title || '继续未完成任务'); ui.showResults(); ui.setBusy(true); ui.setGalleryRunning(true);
   activeDownloadRequestId = crypto.randomUUID();
   let pausedResult = null;
@@ -115,6 +116,9 @@ async function resumeSavedTask(task) {
 let screenBeforeBrowser = "hero";
 const browserCaptures = new BrowserCaptureQueue();
 let identifyingBrowserAlbum=false,browserPageScroll=null;
+let browserPreviewSource=null;
+let pendingVerificationUrl=null, verificationReturnUrl=null;
+let pendingVerificationOrdinary=false, verificationReturnOrdinary=false;
 let fullPageAddedKeys = new Set();
 const browserResolver = new BrowserCaptureResolver(
   browserCaptures,
@@ -127,6 +131,13 @@ const browserResolver = new BrowserCaptureResolver(
 );
 
 const browserUI = createBrowserUI({
+  onPreviewSources: async items => {
+    if(!browserUI.isActive())return null;
+    if(!items.length)return window.tuxiaDesktop.registerBrowserPreviews({items:[]});
+    const page=await readSessionPage();if(!browserUI.isActive())return null;
+    browserPreviewSource ||= items[0].sourcePage||page.finalUrl;
+    return window.tuxiaDesktop.registerBrowserPreviews({galleryUrl:browserPreviewSource,items:items.map(item=>({url:item.url,sourcePage:item.sourcePage||page.finalUrl}))});
+  },
   onBounds: (bounds) => setBrowserBounds(bounds),
   onNavigate: async (url) => {
     const result = await navigateBrowser(url);
@@ -165,7 +176,8 @@ async function startImageProbing() {
   }
 }
 
-async function startCollection(rawUrl, { ordinary = false } = {}) {
+async function startCollection(rawUrl, { ordinary = false, browserPage = null } = {}) {
+  pendingVerificationUrl=null;
   await resetBrowserPreviews();
   similarityUI.reset();
   await contentDedup.reset();
@@ -187,25 +199,27 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
   ui.clearDownloadResult();
   ui.showLoading();
   ui.hideCollectionFailure();
+  browserPreviewSource=null;
   try {
-    const galleryFetch = !ordinary && is8seListingUrl(targetUrl) ? fetch8sePageHtml : fetchPageHtml;
-    const page = await galleryFetch(targetUrl);
+    const galleryFetch = browserPage ? readSessionPage : !ordinary && is8seListingUrl(targetUrl) ? fetch8sePageHtml : fetchPageHtml;
+    const page = browserPage || await galleryFetch(targetUrl);
     if (generation !== collectionGeneration) return;
     currentSourceUrl = page.finalUrl;
     let result;
-    if (ordinary) {
+    if (ordinary && !isTuzacAlbumUrl(page.finalUrl)) {
       result = collectImagesFromHtml(page.html, page.finalUrl);
       currentGalleryAnalysis = null;
     } else {
       try {
         const gallery = await collectGallery(page, {
+          browserSession: !!browserPage,
           fetchPage: galleryFetch,
           probeDetails: async (requests) => {
             const response = await probeImageCandidates(requests, `gallery-detail-${generation}`);
             if (!response.ok || response.canceled) throw new Error("图片尺寸探测未完成");
             return response.results;
           },
-          onProgress: ({ current, total }) => ui.setLoadingHint(`正在核对分页 ${current} / ${total}`),
+          onProgress: ({ current, total }) => {const message=`正在核对分页 ${current} / ${total}`;ui.setLoadingHint(message);if(browserPage)browserUI.showAssistMessage(message);},
           onDetailProgress: ({ current, total }) => ui.setLoadingHint(`正在读取图片详情 ${current} / ${total}`)
         });
         if (generation !== collectionGeneration) return;
@@ -213,7 +227,7 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
         result = gallery;
         currentGalleryAnalysis = gallery;
       } catch (error) {
-        if (is8seListingUrl(page.finalUrl)) throw error;
+        if (is8seListingUrl(page.finalUrl)||isTuzacAlbumUrl(page.finalUrl)) throw error;
         result = collectImagesFromHtml(page.html, page.finalUrl);
         currentGalleryAnalysis = {
           ...result, pages: [{ number: 1, url: page.finalUrl, count: result.images.length }],
@@ -222,6 +236,7 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
         };
       }
     }
+    if(browserPage){await closeBrowserMode();browserUI.hide();browserCaptures.clear();}
     queue.replace(result.images);
     await configureBrowserPreviews();
     currentResult = null;
@@ -240,12 +255,15 @@ async function startCollection(rawUrl, { ordinary = false } = {}) {
     probe.finally(() => { if (pendingProbe === probe) pendingProbe = null; });
   } catch (error) {
     if (generation !== collectionGeneration) return;
+    pendingVerificationUrl=error?.code==='browser-verification'?targetUrl:null;
+    pendingVerificationOrdinary=ordinary;
+    if(browserPage){browserUI.showAssistMessage(error.message);return;}
     ui.showHero();
     ui.showCollectionFailure(error);
   }
 }
 
-async function enterBrowserMode(rawUrl = currentSourceUrl) {
+async function enterBrowserMode(rawUrl = currentSourceUrl, {verification=false}={}) {
   similarityUI.reset();
   await contentDedup.reset();
   let targetUrl = null;
@@ -254,12 +272,18 @@ async function enterBrowserMode(rawUrl = currentSourceUrl) {
     catch (error) { ui.showError(error?.message || "请输入有效的网页地址"); return; }
   }
   screenBeforeBrowser = document.querySelector("#results").classList.contains("hidden") ? "hero" : "results";
+  verificationReturnUrl=verification?targetUrl:null;
+  verificationReturnOrdinary=verification&&pendingVerificationOrdinary;
+  browserUI.setVerificationReturn(!!verificationReturnUrl);
+  ui.hideCollectionFailure();
+  browserPreviewSource=null;
   browserCaptures.clear();
   browserUI.renderSelection([]);
   browserUI.show(targetUrl || "");
   const result = await openBrowserMode(targetUrl);
   if (!result.ok) browserUI.setState({ status: "failed", error: result.error?.message });
   else browserUI.setState(result);
+  if(verificationReturnUrl)browserUI.showAssistMessage('请亲自完成网站验证，再点击“返回并继续”。');
 }
 
 async function finishBrowserCollection() {
@@ -270,7 +294,7 @@ async function finishBrowserCollection() {
   await stopBrowserCapture();
   await browserResolver.flush();
   const items = browserCaptures.getAll().map((item, order) => ({ ...item, order, selected: true }));
-  await setBrowserBounds({x:0,y:0,width:0,height:0});
+  await closeBrowserMode();
   browserUI.hide();
     similarityUI.reset();await contentDedup.reset();queue.replace(items);
     await configureBrowserPreviews();
@@ -321,7 +345,7 @@ async function collectBrowserAlbum() {
     if(generation!==collectionGeneration)return;
     if(!gallery.images.length)throw new Error('当前页面没有可确认的相册图片，请检查验证状态或手动选图');
     currentSourceUrl=page.finalUrl;currentGalleryAnalysis=gallery;currentResult=null;activeDownloadRequestId=crypto.randomUUID();savedResumeTask=null;
-    await stopBrowserCapture();await setBrowserBounds({x:0,y:0,width:0,height:0});browserUI.hide();browserCaptures.clear();
+    await stopBrowserCapture();await closeBrowserMode();browserUI.hide();browserCaptures.clear();
     similarityUI.reset();await contentDedup.reset();queue.replace(gallery.images);await configureBrowserPreviews();ui.clearDownloadResult();ui.setTitle(gallery.title);ui.setGallerySummary(gallery);ui.resetFilters();ui.render();ui.showResults();
     if(gallery.complete)pendingProbe=startImageProbing();
   } catch(error){browserUI.showAssistMessage(error.message);}
@@ -329,13 +353,28 @@ async function collectBrowserAlbum() {
 }
 
 async function returnFromBrowser(home = false) {
+  if(verificationReturnUrl&&!home){
+    browserUI.setEnding(true);
+    try{
+      let page=await readSessionPage();
+      if(new URL(page.finalUrl).origin!==new URL(verificationReturnUrl).origin)throw new Error('当前网页已离开原网站，请返回原网页完成验证后再继续。');
+      const url=verificationReturnUrl,ordinary=verificationReturnOrdinary;
+      if(page.finalUrl!==url)page=await readSessionPage(url);
+      await stopBrowserCapture();
+      await startCollection(url,{ordinary,browserPage:page});
+      if(!browserUI.isActive())verificationReturnUrl=null;
+    }catch(error){browserUI.showAssistMessage(error.message);}
+    finally{browserUI.setEnding(false);}
+    return;
+  }
   const count = browserCaptures.getAll().length;
   if (count && !ui.confirm(`当前已选择 ${count} 张图片，返回将放弃本次采集，是否继续？`)) return false;
   await stopBrowserCapture();
   await closeBrowserMode();
   browserCaptures.clear();
   browserUI.hide();
-  if (home || screenBeforeBrowser !== "results") ui.showHero(); else ui.showResults();
+  verificationReturnUrl=null;
+  if (home || screenBeforeBrowser !== "results") {await resetBrowserPreviews();ui.showHero();} else {await configureBrowserPreviews();ui.render();ui.showResults();}
   return true;
 }
 
@@ -524,7 +563,7 @@ document.querySelector("#pasteUrlBtn").addEventListener("click", async () => {
 });
 
 document.querySelector("#collectionRetryBtn").addEventListener("click", () => startCollection(document.querySelector("#urlInput").value));
-document.querySelector("#collectionBrowserBtn").addEventListener("click", () => enterBrowserMode(document.querySelector("#urlInput").value));
+document.querySelector("#collectionBrowserBtn").addEventListener("click", () => enterBrowserMode(pendingVerificationUrl||document.querySelector("#urlInput").value,{verification:!!pendingVerificationUrl}));
 
 document.querySelector("#browserModeBtn").addEventListener("click", () => enterBrowserMode());
 document.querySelector("#plainModeHeroBtn").addEventListener("click", () => startCollection(document.querySelector("#urlInput").value, { ordinary: true }));

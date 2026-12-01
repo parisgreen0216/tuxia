@@ -1,7 +1,3 @@
-const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
-}[char]));
-
 export function createBrowserUI(handlers) {
   const elements = {
     root: document.querySelector("#browserMode"),
@@ -30,6 +26,8 @@ export function createBrowserUI(handlers) {
   };
   let active = false;
   let ending = false;
+  let pageLoading = false, previewError = null;
+  let previewGeneration = 0, previewSignature = '', selectionItems = [];
   let assistState = { selectionActive: false, autoScroll: { active: false, step: 0, maxSteps: 500, imageCount: 0 } };
 
   function reportBounds() {
@@ -55,29 +53,61 @@ export function createBrowserUI(handlers) {
 
   function hide() {
     active = false;
+    previewGeneration++;previewSignature='';
     elements.root.classList.add("hidden");
     document.body.classList.remove("browser-open");
     elements.scrollSettingsPanel.classList.add("hidden");
   }
 
+  function setVerificationReturn(enabled) {
+    elements.returnButton.textContent=enabled?'返回并继续':'返回图匣';
+    elements.returnButton.title=enabled?'亲自完成网站验证后，使用当前浏览器会话继续原操作':'';
+  }
+
   function setState(state) {
+    pageLoading=state?.status==='loading';setEnding(ending);
     if (typeof state?.url === "string" && state.url) elements.address.value = state.url;
     elements.back.disabled = !state?.canGoBack;
     elements.forward.disabled = !state?.canGoForward;
     const labels = { ready: "请输入网址", loading: "页面加载中…", loaded: "页面加载完成", failed: `页面加载失败：${state?.error || "未知错误"}`, resolving: "正在结束采集…" };
     elements.loadStatus.textContent = labels[state?.status] || "浏览器模式";
+    if(state?.status==='loaded'&&active&&!ending&&selectionItems.length){previewSignature='';renderSelection(selectionItems);}
   }
 
   function renderSelection(items) {
+    elements.root.classList.toggle("has-captures", items.length > 0);
     elements.selectedCount.textContent = `已选 ${items.length} 张`;
     const pending = items.reduce((count, item) => count + item.candidates.filter((candidate) => ["pending", "probing"].includes(candidate.probeStatus)).length, 0);
     elements.resolveStatus.textContent = pending ? `正在解析 ${pending} 个候选` : (items.length ? "候选解析完成" : "");
-    elements.strip.innerHTML = items.length ? items.map((item, index) => `
-      <div class="browser-capture-thumb ${item.status === "probing" ? "probing" : ""}" title="${escapeHtml(item.url)}">
-        <img src="${escapeHtml(item.url)}" alt="第 ${index + 1} 张已选图片">
-        <span>${String(index + 1).padStart(2, "0")}</span>
-      </div>`).join("") : `<span class="browser-selection-empty">尚未选择图片</span>`;
-    elements.strip.scrollLeft = elements.strip.scrollWidth;
+    const signature=JSON.stringify(items.map(item=>[item.url,item.sourcePage]));
+    if(signature===previewSignature){elements.strip.querySelectorAll('.browser-capture-thumb').forEach((card,index)=>card.classList.toggle('probing',items[index]?.status==='probing'));return;}
+    previewSignature=signature;const generation=++previewGeneration,previousCount=selectionItems.length;selectionItems=items;
+    const previous=new Map([...elements.strip.querySelectorAll('.browser-capture-thumb')].map(card=>[card.dataset.previewKey,card]));
+    const cards=items.map((item,index)=>{
+      const key=JSON.stringify([item.url,item.sourcePage]);let card=previous.get(key);
+      if(!card){card=document.createElement('div');card.className='browser-capture-thumb';card.dataset.previewKey=key;card.innerHTML='<img loading="lazy" class="preview-pending"><div class="browser-capture-placeholder">正在准备预览</div><span></span>';}
+      card.title=item.url;card.classList.toggle('probing',item.status==='probing');card.querySelector('img').alt=`第 ${index+1} 张已选图片`;card.querySelector('span').textContent=String(index+1).padStart(2,'0');return card;
+    });
+    if(cards.length)elements.strip.replaceChildren(...cards);else elements.strip.innerHTML='<span class="browser-selection-empty">尚未选择图片</span>';
+    if(items.length>previousCount)elements.strip.scrollLeft = elements.strip.scrollWidth;
+    if(!active||!handlers.onPreviewSources)return;
+    Promise.resolve().then(()=>handlers.onPreviewSources(items)).then(result=>{
+      if(!active||generation!==previewGeneration)return;
+      if(!result?.ok||items.length&&!result.browserSession)throw new Error(result?.error?.message||'无法准备会话预览');
+      if(previewError&&assistState.message===previewError)showAssistMessage('');previewError=null;
+      if(!items.length)return;
+      const sources=new Map(result.sources.map(s=>[JSON.stringify([s.url,s.sourcePage]),s.previewUrl]));
+      elements.strip.querySelectorAll('.browser-capture-thumb').forEach((card,index)=>{
+        const image=card.querySelector('img'),placeholder=card.querySelector('.browser-capture-placeholder'),item=items[index],matches=result.sources.filter(s=>s.url===item.url),source=sources.get(JSON.stringify([item.url,item.sourcePage]))||(!item.sourcePage&&matches.length===1?matches[0].previewUrl:null);
+        const failed=()=>{image.classList.add('preview-pending');placeholder.hidden=false;placeholder.textContent='预览不可用';};
+        image.onload=()=>{image.classList.remove('preview-pending');placeholder.hidden=true;};image.onerror=failed;
+        if(source?.startsWith('tuxia-preview://')){image.dataset.previewUrl=source;if(image.getAttribute('src')!==source){image.classList.add('preview-pending');placeholder.hidden=false;placeholder.textContent='正在准备预览';image.src=source;}else if(image.naturalWidth>0)image.onload();}else failed();
+      });
+    }).catch(error=>{if(!active||generation!==previewGeneration)return;for(const p of elements.strip.querySelectorAll('.browser-capture-placeholder'))p.textContent='预览不可用';previewError=error.message;showAssistMessage(error.message);});
+  }
+
+  function previewState(state) {
+    for(const card of elements.strip.querySelectorAll('.browser-capture-thumb')){const image=card.querySelector('img');if(image.dataset.previewUrl!==state.previewUrl)continue;image.classList.add('preview-pending');const p=card.querySelector('.browser-capture-placeholder');p.hidden=false;p.textContent=state.message||'预览不可用';image.onerror=null;image.removeAttribute('src');}
   }
 
   function setAssistState(value = {}) {
@@ -126,13 +156,13 @@ export function createBrowserUI(handlers) {
 
   function setEnding(value) {
     ending = Boolean(value);
-    elements.finish.disabled = ending;
+    elements.finish.disabled = ending || pageLoading;
     elements.returnButton.disabled = ending;
     elements.go.disabled = ending;
     elements.address.disabled = ending;
-    elements.select.disabled = ending;
-    elements.autoScroll.disabled = ending;
-    if(elements.album)elements.album.disabled=ending;
+    elements.select.disabled = ending || pageLoading;
+    elements.autoScroll.disabled = ending || pageLoading;
+    if(elements.album)elements.album.disabled=ending || pageLoading;
     elements.scrollSettingsButton.disabled = ending;
     if (ending) elements.resolveStatus.textContent = "正在完成候选解析…";
   }
@@ -176,6 +206,6 @@ export function createBrowserUI(handlers) {
 
   return {
     show, hide, setState, setAssistState, setScrollSettings, readScrollSettings, showAssistMessage,
-    renderSelection, setEnding, reportBounds, isActive: () => active
+    renderSelection, previewState, setVerificationReturn, setEnding, reportBounds, isActive: () => active
   };
 }

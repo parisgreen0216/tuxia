@@ -76,6 +76,13 @@ function harness() {
   return { controller, childViews, partitions, persistentSession, sent };
 }
 
+test('提交分页地址时仍在加载则保持加载状态，停止加载后才报告完成',async()=>{
+  const {controller,sent}=harness();await controller.open('https://example.com/');
+  const contents=controller.view.webContents;contents.isLoadingMainFrame=()=>true;
+  contents.emit('did-navigate',{},'https://example.com/?page=2');assert.equal(sent.at(-1).payload.status,'loading');
+  contents.isLoadingMainFrame=()=>false;contents.emit('did-stop-loading');assert.equal(sent.at(-1).payload.status,'loaded');controller.close();
+});
+
 test("浏览器模式创建和销毁WebContentsView并使用独立持久化Session", async () => {
   const value = harness();
   await value.controller.open("example.test");
@@ -150,6 +157,15 @@ test("target=_blank被拦截并安排在当前View导航", async () => {
   assert.deepEqual(result, { action: "deny" });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controller.view.webContents.url, "https://example.test/next");
+});
+
+test('正常分页期间的新窗口不能把相册替换为无关广告',async()=>{
+  const {controller}=harness();await controller.open('https://example.test/album?page=7');
+  controller.pageNavigationTarget='https://example.test/album?page=3';
+  assert.deepEqual(controller.view.webContents.windowOpenHandler({url:'https://ads.example/popup'}),{action:'deny'});
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(controller.view.webContents.url,'https://example.test/album?page=7');
+  controller.view.webContents.windowOpenHandler({url:controller.pageNavigationTarget});
+  await new Promise(resolve=>setImmediate(resolve));assert.equal(controller.view.webContents.url,'https://example.test/album?page=3');
 });
 
 test("第三方页面发起的非HTTP导航被阻止", async () => {

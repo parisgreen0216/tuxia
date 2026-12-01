@@ -114,8 +114,8 @@ class BrowserModeController {
     contents.once("destroyed", () => this.assist.stopAll("destroyed").catch(() => {}));
     contents.on("did-start-loading", () => this.emitState("loading"));
     contents.on("did-stop-loading", () => this.emitState("loaded"));
-    contents.on("did-navigate", (_event, url) => this.emitState("loaded", { url }));
-    contents.on("did-navigate-in-page", (_event, url) => this.emitState("loaded", { url }));
+    contents.on("did-navigate", (_event, url) => this.emitState(contents.isLoadingMainFrame?.() ? "loading" : "loaded", { url }));
+    contents.on("did-navigate-in-page", (_event, url) => this.emitState(contents.isLoadingMainFrame?.() ? "loading" : "loaded", { url }));
     contents.on("will-navigate", (event) => {
       try { normalizeBrowserUrl(event.url); }
       catch {
@@ -127,6 +127,12 @@ class BrowserModeController {
       if (isMainFrame !== false && code !== -3) this.emitState("failed", { url, error: description || `错误 ${code}` });
     });
     contents.setWindowOpenHandler(({ url }) => {
+      // A page click may also open an unrelated advertising window. It must
+      // not replace the document whose normal pagination is in progress.
+      if(this.pageNavigationTarget){
+        try{const candidate=new URL(url);candidate.hash='';if(candidate.href!==this.pageNavigationTarget)return {action:'deny'};}
+        catch{return {action:'deny'};}
+      }
       queueMicrotask(() => { this.navigate(url).catch((error) => this.emitState("failed", { url, error: error.message })); });
       return { action: "deny" };
     });
@@ -233,6 +239,8 @@ class BrowserModeController {
     const before=await pageState();
     const point=await contents.executeJavaScript(`(()=>{const target=${JSON.stringify(target.href)};const a=[...document.querySelectorAll('a[href]')].find(a=>{try{const u=new URL(a.href);u.hash='';return u.href===target;}catch{return false;}});if(!a)return null;a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),top=document.elementFromPoint(x,y);if(!r.width||!r.height||!(top===a||a.contains(top)))throw new Error('分页入口被遮挡，请在浏览器处理弹层后继续');return {x,y};})()`);
     if(!point)return false;
+    this.pageNavigationTarget=target.href;
+    try{
     contents.focus();
     contents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount:1});contents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount:1});
     const end=Date.now()+25000;while(Date.now()<end){
@@ -248,6 +256,7 @@ class BrowserModeController {
       await new Promise(r=>setTimeout(r,60));
     }
     throw new Error('网页未完成正常分页导航，请在浏览器核对');
+    }finally{this.pageNavigationTarget=null;}
   }
 
   close() {

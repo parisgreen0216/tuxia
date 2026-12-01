@@ -25,6 +25,16 @@ test('同一候选缩略图和放大预览合并原图请求，并优先复用�
   const owner=JSON.parse(await fs.readFile(path.join(f.gallery.cacheRoot,[...f.preview.cacheIds][0],'owner.json')));assert.equal(owner.kind,'preview-candidates');assert.ok(!JSON.stringify(scope).includes('cookie'));
  }finally{await f.close();}
 });
+test('已选条逐张增加、移除及同站分页切换保留有效原图，不触碰已绑定任务',async()=>{
+ const f=await fixture();try{
+  const galleryUrl='https://album.example/page',a={url:'https://cdn.example/a.png',sourcePage:galleryUrl},b={url:'https://cdn.example/b.png',sourcePage:'https://album.example/page2'};
+  const first=await f.preview.register(galleryUrl,[a]),token=new URL(first.sources[0].previewUrl).pathname.slice(1);await f.preview.image(token,'small');const cacheId=[...f.preview.cacheIds][0];
+  const next=await f.preview.register(galleryUrl,[a,b]);assert.equal(next.sources[0].previewUrl,first.sources[0].previewUrl);await f.preview.image(token,'small');await f.preview.image(new URL(next.sources[1].previewUrl).pathname.slice(1),'small');assert.equal(f.requests(),2);assert.equal(f.preview.cacheIds.size,1);
+  const paged=await f.preview.register('https://album.example/page2',[a,b]);await f.preview.image(token,'large');assert.equal(f.requests(),2);assert.equal([...f.preview.cacheIds][0],cacheId);
+  await f.preview.register('https://album.example/page2',[b]);assert.equal((await f.preview.response({url:first.sources[0].previewUrl})).status,503);
+  const restored=await f.preview.register('https://album.example/page2',[a,b]);await f.preview.image(new URL(restored.sources[0].previewUrl).pathname.slice(1),'small');assert.equal(f.requests(),2);
+ }finally{await f.close();}
+});
 test('Cookie上下文改变时即使内存已有预览也拒绝旧标识，重新登记产生新缓存身份',async()=>{
  const f=await fixture();try{const first=await f.register(),token=new URL(first.sources[0].previewUrl).pathname.slice(1);await f.preview.image(token,'small');const id=[...f.preview.cacheIds][0];f.change();await assert.rejects(f.preview.image(token,'small'),e=>e.code==='browser-verification');assert.equal(f.requests(),1);
   const next=await f.register();assert.notEqual(first.sources[0].previewUrl,next.sources[0].previewUrl);assert.notEqual(id,[...f.preview.cacheIds][0]);assert.equal(await f.gallery.cacheFor(id,'https://album.example/page').catch(()=>null),null);

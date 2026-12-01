@@ -76,6 +76,7 @@ export function createUI(queue) {
   let thumbnailSize = "small";
   let webpSaveMode = "jpg";
   let currentGallerySummary = null;
+  let restoredGalleryTask = null;
   let handlers = {};
   let directoryInfo = { directory: null, available: false, nextNumber: 1 };
   let busy = false;
@@ -167,6 +168,7 @@ export function createUI(queue) {
     elements.grid.innerHTML = visible.length ? visible.map((item) => cardMarkup(item, busy, imageSource(item.url,item.sourcePage))).join("") : `<div class="empty">${queue.getAll().length ? "没有符合条件的图片" : "没有识别到图片"}</div>`;
     applyThumbnailSize(thumbnailSize, false);
     updateDownloadSummary();
+    refreshRestoredGalleryTask();
     if (preserveScroll) requestAnimationFrame(() => window.scrollTo({ top: scrollTop }));
   }
 
@@ -323,6 +325,10 @@ export function createUI(queue) {
     elements.progressText.textContent = `正在下载 ${progress.completed} / ${progress.total}`;
     const labels = { waiting: "等待中", downloading: "下载中", retrying: "正在重试", validating: "正在校验", 'gallery-verified': "已校验保存", 'rate-limited': "网站请求过于频繁，已暂停下载", downloaded: "成功", failed: "最终失败" };
     elements.progressDetail.textContent = `${labels[progress.state] || progress.state} · 成功 ${progress.success} · 失败 ${progress.failed}`;
+    if(restoredGalleryTask&&Number.isFinite(progress.success)){
+      restoredGalleryTask={...restoredGalleryTask,successCount:progress.success,failureCount:progress.failed??0,status:'running'};
+      refreshRestoredGalleryTask();
+    }
   }
 
   function showComplete(result) {
@@ -350,6 +356,7 @@ export function createUI(queue) {
 
   function showHero() { elements.results.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.hero.classList.remove("hidden"); }
   function clearDownloadResult() {
+    restoredGalleryTask=null;
     elements.progress.classList.add("hidden");
     elements.complete.classList.add("hidden");
     elements.failureList.classList.add("hidden");
@@ -359,6 +366,7 @@ export function createUI(queue) {
   }
   function showLoading() { elements.hero.classList.add("hidden"); elements.results.classList.add("hidden"); elements.loading.classList.remove("hidden"); elements.hint.textContent = "正在读取网页内容"; }
   function setGallerySummary(result) {
+    restoredGalleryTask=null;
     currentGallerySummary = result;
     elements.gallerySummary.classList.toggle("hidden", !result);
     elements.galleryResume.classList.add("hidden");
@@ -374,7 +382,21 @@ export function createUI(queue) {
     if (failures.length > 5) notes.push(`另有 ${failures.length - 5} 项失败，暂不能认定整套完整`);
     elements.galleryWarnings.textContent = notes.join("；");
   }
+  function refreshRestoredGalleryTask() {
+    if(!restoredGalleryTask)return;
+    const {total,successCount=0,failureCount=0,status}=restoredGalleryTask;
+    const label={complete:'下载完成',partial:'部分完成',paused:'下载已暂停',cancelled:'下载已取消',running:'正在下载'}[status]||'下载任务';
+    elements.stats.textContent=`任务共 ${total} 张 · 已保存 ${successCount}/${total} 张 · 未完成 ${Math.max(0,total-successCount)} 张`;
+    elements.gallerySummary.classList.remove('hidden');
+    elements.gallerySummaryText.textContent=`${label}：已保存 ${successCount}/${total} 张 · 失败 ${failureCount} 张`;
+    elements.galleryCandidates.textContent='';elements.galleryWarnings.textContent='';
+    if(!queue.getAll().length)elements.grid.innerHTML='<div class="empty">当前显示已建立的下载任务，可查看最近成功保存的图片或打开保存文件夹。</div>';
+  }
+  function setRestoredGalleryTask(task) {restoredGalleryTask=task;setGalleryTaskStatus(task);}
   function setGalleryTaskStatus(task) {
+    if(restoredGalleryTask&&task&&(restoredGalleryTask.taskId||restoredGalleryTask.id)&&(task.taskId||task.id)===(restoredGalleryTask.taskId||restoredGalleryTask.id)){
+      restoredGalleryTask={...restoredGalleryTask,...task};refreshRestoredGalleryTask();
+    }
     elements.galleryResume.classList.toggle("hidden", !task || task.status === "complete");
     if (task && task.status !== "complete") {
       elements.galleryResume.textContent = `继续相册下载（已完成 ${task.successCount}/${task.total}）`;
@@ -432,9 +454,16 @@ export function createUI(queue) {
   }
   function showResults() { elements.hero.classList.add("hidden"); elements.loading.classList.add("hidden"); elements.results.classList.remove("hidden"); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function showCollectionFailure(error) {
-    elements.collectionFailureMessage.textContent = error?.message || String(error || "页面读取失败");
+    const verification = error?.code === "browser-verification";
+    const forbidden = error?.code === "http-forbidden";
+    elements.collectionFailure.querySelector("strong").textContent = verification ? "需要网站验证" : forbidden ? "普通抓取被网站拒绝" : "网页读取失败";
+    elements.collectionFailure.querySelector("#collectionBrowserBtn").textContent = verification ? "前往验证" : forbidden ? "打开浏览器查看网页" : "使用浏览器模式";
+    elements.collectionFailureMessage.textContent = verification
+      ? "请点击“前往验证”，在内置浏览器中亲自完成网站要求的验证，再点击“返回并继续”。网站仍要求验证或限制访问时，采集不会继续。"
+      : forbidden ? "网站拒绝了普通抓取（HTTP 403）。请打开浏览器查看网页，确认是否需要验证或存在访问限制；能看到相册后再点击“识别整套”。"
+        : error?.message || String(error || "页面读取失败");
     const details = elements.collectionFailure.querySelector("#collectionFailureDetails");
-    details.textContent = [error?.code, error?.status && `HTTP ${error.status}`].filter(Boolean).join(" · ") || "暂无更多诊断信息";
+    details.textContent = [error?.message, error?.code, error?.status && `HTTP ${error.status}`].filter(Boolean).join(" · ") || "暂无更多诊断信息";
     elements.collectionFailure.classList.remove("hidden");
   }
   function hideCollectionFailure() { elements.collectionFailure.classList.add("hidden"); }
@@ -565,7 +594,7 @@ export function createUI(queue) {
 
   return {
     bind, render, getDownloadSelection, blockRateLimitedImages, resetFilters, setDirectory, setBusy, showHero, showLoading, showResults, showProgress, showComplete, clearDownloadResult, addGalleryThumbnail, clearGalleryThumbnails,
-    setGalleryTaskStatus, setGalleryRunning, showGalleryPaused,
+    setGalleryTaskStatus, setRestoredGalleryTask, setGalleryRunning, showGalleryPaused,
     showCollectionFailure, hideCollectionFailure, setGallerySummary, refreshGalleryCandidateSummary, setLoadingHint: (value) => { elements.hint.textContent = value; },
     updateDownloadSummary, updateImageCard, setProbeProgress, setThumbnailSize: (value) => applyThumbnailSize(value, false),
     onSelectionSummary: listener => { selectionSummaryListeners.add(listener); return () => selectionSummaryListeners.delete(listener); },

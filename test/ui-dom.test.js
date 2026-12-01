@@ -43,6 +43,34 @@ function mouseEvent(window, type, options = {}) {
   return event;
 }
 
+test('恢复任务顶部统计随暂停、进度及完成更新，新采集不保留旧任务统计',()=>{
+  const {document,queue,ui}=createHarness();queue.replace([]);ui.clearDownloadResult();ui.setGallerySummary(null);ui.render();
+  const task={taskId:'restored-a',galleryTask:true,status:'paused',total:35,successCount:4,failureCount:0,numberRange:{start:1,end:35}};
+  ui.setRestoredGalleryTask(task);assert.match(document.querySelector('#statsText').textContent,/4\/35/);assert.match(document.querySelector('#gallerySummaryText').textContent,/4\/35/);assert.doesNotMatch(document.querySelector('#imageGrid').textContent,/没有识别到图片/);
+  ui.showProgress({completed:9,total:35,success:8,failed:1,state:'downloading'});assert.match(document.querySelector('#statsText').textContent,/8\/35/);
+  ui.setGalleryTaskStatus({...task,taskId:'other-task',successCount:20});assert.match(document.querySelector('#statsText').textContent,/8\/35/);
+  ui.setGalleryTaskStatus({...task,status:'complete',successCount:35});ui.setBusy(false);ui.render();assert.match(document.querySelector('#statsText').textContent,/35\/35/);assert.match(document.querySelector('#gallerySummaryText').textContent,/下载完成.*35\/35/);assert.equal(document.querySelector('#galleryResumeBtn').classList.contains('hidden'),true);
+  ui.clearDownloadResult();ui.setGallerySummary(null);queue.replace([createImageEntry({url:'https://example.com/new.jpg'})]);ui.render();assert.match(document.querySelector('#statsText').textContent,/共 1 张图片/);assert.doesNotMatch(document.querySelector('#statsText').textContent,/35/);
+});
+
+test("普通抓取验证失败明确引导打开浏览器，切换错误后不残留验证提示", () => {
+  const { document, ui } = createHarness();
+  ui.showCollectionFailure({ code: 'browser-verification', status: 403, message: '原始验证诊断' });
+  assert.equal(document.querySelector('#collectionFailure strong').textContent, '需要网站验证');
+  assert.equal(document.querySelector('#collectionBrowserBtn').textContent, '前往验证');
+  assert.match(document.querySelector('#collectionFailureMessage').textContent, /亲自完成.*返回并继续/);
+  assert.match(document.querySelector('#collectionFailureDetails').textContent, /原始验证诊断/);
+  ui.hideCollectionFailure();
+  assert.equal(document.querySelector('#collectionFailure').classList.contains('hidden'), true);
+  ui.showCollectionFailure({ code: 'http-forbidden', status: 403, message: '普通拒绝' });
+  assert.equal(document.querySelector('#collectionBrowserBtn').textContent, '打开浏览器查看网页');
+  assert.match(document.querySelector('#collectionFailureMessage').textContent, /确认是否需要验证或存在访问限制/);
+  ui.showCollectionFailure({ code: 'http-not-found', status: 404, message: '网页不存在' });
+  assert.equal(document.querySelector('#collectionFailure strong').textContent, '网页读取失败');
+  assert.equal(document.querySelector('#collectionBrowserBtn').textContent, '使用浏览器模式');
+  assert.equal(document.querySelector('#collectionFailureMessage').textContent, '网页不存在');
+});
+
 test("新采集清除旧任务起始编号但保留用户手动设置", () => {
   const { document, window, ui } = createHarness();
   const input = document.querySelector('#startNumber');

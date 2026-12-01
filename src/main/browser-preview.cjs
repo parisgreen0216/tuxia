@@ -8,6 +8,7 @@ class BrowserPreview {
     this.entries=new Map();this.memory=new Map();this.memoryBytes=0;this.failures=new Map();
     this.inflight=new Map();this.originals=new Map();this.controllers=new Set();this.fetching=0;this.paused=0;this.cacheIds=new Set();
     this.registration=Promise.resolve();
+    this.scope=null;
   }
   async pause(){this.paused++;for(const controller of this.controllers)controller.abort();await Promise.allSettled([...this.inflight.values()]);}
   resume(){this.paused=Math.max(0,this.paused-1);}
@@ -15,21 +16,28 @@ class BrowserPreview {
   clear(){return this.enqueue(()=>this.clearNow());}
   async clearNow(){
     await this.pause();
-    try{this.entries.clear();this.memory.clear();this.memoryBytes=0;this.failures.clear();
+    try{this.scope=null;this.entries.clear();this.memory.clear();this.memoryBytes=0;this.failures.clear();
       for(const id of this.cacheIds)await this.gallery.releasePreviewCache(id);this.cacheIds.clear();
     }finally{this.resume();}
   }
   register(galleryUrl,items){return this.enqueue(()=>this.registerNow(galleryUrl,items));}
   async registerNow(galleryUrl,items){
-    await this.clearNow();const context=this.network.forSource(galleryUrl);if(!context)return {browserSession:false,sources:[]};
+    const context=this.network.forSource(galleryUrl);if(!context){await this.clearNow();return {browserSession:false,sources:[]};}
     const normalized=items.map(item=>({url:item.url,sourcePage:item.sourcePage||galleryUrl}));
-    for(const item of normalized)this.network.validContext(context,item.sourcePage);
+    try{for(const item of normalized)this.network.validContext(context,item.sourcePage);}catch(error){await this.clearNow();throw error;}
     const fingerprint=await this.gallery.cacheContext(galleryUrl,context);
-    const cacheId=await this.gallery.candidateCache(galleryUrl,normalized,{preview:true});this.cacheIds.add(cacheId);this.gallery.previewPins.add(cacheId);
+    const same=this.scope&&new URL(this.scope.galleryUrl).origin===new URL(galleryUrl).origin&&this.scope.fingerprint===fingerprint;
+    if(!same)await this.clearNow();
+    const retarget=same&&this.scope.galleryUrl!==galleryUrl;if(retarget)await this.pause();
+    const previous=new Map([...this.entries].map(([token,item])=>[JSON.stringify([item.url,item.sourcePage]),{token,item}]));
+    let cacheId;try{cacheId=await this.gallery.candidateCache(galleryUrl,normalized,{preview:true,extend:!!same,reuseId:previous.values().next().value?.item.cacheId});}finally{if(retarget)this.resume();}this.cacheIds.add(cacheId);this.gallery.previewPins.add(cacheId);
+    const retained=new Set();
     const sources=normalized.map(item=>{
-      const token=crypto.randomUUID();this.entries.set(token,{...item,context,fingerprint,galleryUrl,cacheId});
+      const old=previous.get(JSON.stringify([item.url,item.sourcePage])),token=old?.token||crypto.randomUUID();retained.add(token);this.entries.set(token,old?Object.assign(old.item,{cacheId,galleryUrl,context}):{...item,context,fingerprint,galleryUrl,cacheId});
       return {...item,previewUrl:`tuxia-preview://image/${token}`};
-    });return {browserSession:true,sources};
+    });
+    for(const token of this.entries.keys())if(!retained.has(token)){this.entries.delete(token);this.failures.delete(token);for(const size of ['small','large']){const key=token+':'+size,bytes=this.memory.get(key);if(bytes){this.memoryBytes-=bytes.length;this.memory.delete(key);}}}
+    this.scope={galleryUrl,fingerprint};return {browserSession:true,sources};
   }
   async image(token,size){
     if(!['small','large'].includes(size))throw new Error('无效预览尺寸');
