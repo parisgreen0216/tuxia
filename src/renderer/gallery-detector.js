@@ -90,7 +90,7 @@ function paginationLinks(doc, baseUrl, currentNumber) {
       target.hash = "";
       if (!["http:", "https:"].includes(target.protocol)) continue;
       const number = pageNumberFromLink(link, target.href, currentNumber);
-      if (!Number.isSafeInteger(number) || number < 1 || number > 50) continue;
+      if (!Number.isSafeInteger(number) || number < 1) continue;
       if (!result.has(number)) result.set(number, target.href);
     }
   }

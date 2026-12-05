@@ -22,7 +22,9 @@ function privateAddress(address) {
   return true;
 }
 
-async function publicUrl(raw, { resolveDns = true, lookup = dns.lookup, proxyFakeIp = null } = {}) {
+async function publicUrl(raw, { resolveDns = true, lookup = dns.lookup, proxyFakeIp = null,
+  allowMixedFakeIp = false, resourceKind = 'resource' } = {}) {
+  const subject = resourceKind === 'page' ? '网页域名' : resourceKind === 'image' ? '图片域名' : '资源域名';
   let url;
   try { url = new URL(raw); } catch { throw new Error("网址无效"); }
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
@@ -33,16 +35,19 @@ async function publicUrl(raw, { resolveDns = true, lookup = dns.lookup, proxyFak
     if (privateAddress(host)) throw new Error("不允许访问本机或内网地址");
   } else if (resolveDns) {
     const addresses = await lookup(host, { all: true });
-    if (!addresses.length) throw new Error("图片域名没有可用地址");
+    if (!addresses.length) throw new Error(`${subject}没有可用地址`);
     if (addresses.some((item) => privateAddress(item.address))) {
       const virtual = addresses.some((item) => /^198\.(18|19)\./.test(item.address));
-      // Only a caller that has verified the exact image host and a local proxy
-      // may use the system's synthetic DNS mapping. All other private IPs stay blocked.
-      if (virtual && addresses.every((item) => /^198\.(18|19)\./.test(item.address)) &&
+      // Mixed public/Fake-IP answers are eligible only for the Session caller
+      // that independently verifies public DNS and an explicit local proxy.
+      // A single actual private address always prevents this exception.
+      const onlyFakeOrPublic = addresses.every((item) =>
+        /^198\.(18|19)\./.test(item.address) || (allowMixedFakeIp && !privateAddress(item.address)));
+      if (virtual && onlyFakeOrPublic &&
           typeof proxyFakeIp === "function" && await proxyFakeIp(url)) return url;
-      throw new Error(virtual
-        ? "图片域名被本机 DNS 解析到代理或测试专用地址，图匣无法安全直连。可改用其他图片来源；未关闭内网访问保护。"
-        : "图片域名解析到本机或内网地址，图匣已阻止连接以保护本地文件。请检查网址或使用其他来源。");
+      throw new Error(virtual && onlyFakeOrPublic
+        ? `${subject}被本机 DNS 解析到代理或测试专用地址，尚未确认安全代理路径，图匣已阻止请求；未关闭内网访问保护。`
+        : `${subject}解析到本机或内网地址，图匣已阻止连接以保护本地文件。请检查网址或使用其他来源。`);
     }
   }
   return url;

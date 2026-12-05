@@ -13,3 +13,28 @@ test('403或图片返回验证HTML只请求一次，同源后续请求保持暂�
 test('恢复的网络上下文不能被换到另一来源或任意分区',async()=>{const {network}=setup(()=>new Response('ok'));await assert.rejects(async()=>network.fetchFor({type:'browser-session',partition:'persist:other',sourceOrigin:'https://album.example'},'https://album.example/a'));await assert.rejects(async()=>network.fetchFor({type:'browser-session',partition:'persist:tuxia-browser',sourceOrigin:'https://album.example'},'https://other.example/a'));});
 test('Fake-IP仅在已有本机代理与独立公开DNS都确认后使用Session，DNS核对不携带Cookie',async()=>{const seen=[],cache=new Map(),browser={resolveProxy:async()=> 'PROXY 127.0.0.1:7890',fetch:async(url,options)=>{seen.push({url,options});const u=new URL(url),type=Number(u.searchParams.get('type'));assert.equal(u.origin,'https://cloudflare-dns.com');return Response.json({Status:0,Question:[{name:'album.example',type}],Answer:type===1?[{type:1,data:'8.8.8.8',TTL:30}]:[]});}};const lookup=async()=>[{address:'198.18.0.22'}];await validateSessionUrl('https://album.example/a',browser,cache,lookup);await validateSessionUrl('https://album.example/b',browser,cache,lookup);assert.equal(seen.length,2);assert.ok(seen.every(r=>r.options.credentials==='omit'&&r.options.redirect==='error'));});
 test('独立DNS为内网、空结果、失败或代理为DIRECT时仍拦截Fake-IP',async()=>{for(const variant of ['private','empty','failure','direct']){let sent=0;const browser={resolveProxy:async()=>variant==='direct'?'DIRECT':'PROXY 127.0.0.1:7890',fetch:async(url)=>{sent++;const type=Number(new URL(url).searchParams.get('type'));return Response.json({Status:variant==='failure'?2:0,Question:[{name:'album.example',type}],Answer:variant==='empty'?[]:[{type:1,data:'192.168.1.5',TTL:30}]});}};await assert.rejects(()=>validateSessionUrl('https://album.example/a',browser,new Map(),async()=>[{address:'198.18.0.8'}]));if(variant==='direct')assert.equal(sent,0);}});
+
+test('混合Fake-IP与公网IPv6仅在明确本机代理及独立DNS核验后通过',async()=>{
+ let sent=0;const browser={resolveProxy:async()=> 'PROXY 127.0.0.1:7890',fetch:async url=>{sent++;const type=Number(new URL(url).searchParams.get('type'));return Response.json({Status:0,Question:[{name:'album.example',type}],Answer:type===1?[{type:1,data:'8.8.8.8',TTL:30}]:[]});}};
+ const lookup=async()=>[{address:'198.18.0.22'},{address:'2606:4700:4700::1111'}];
+ await validateSessionUrl('https://album.example/a',browser,new Map(),lookup);assert.equal(sent,2);
+ // Legacy callers do not inherit the new Session-only mixed-answer exception.
+ await assert.rejects(publicUrl('https://album.example/a',{lookup,proxyFakeIp:async()=>true}));
+});
+test('混合DNS中的真实内网、异常代理及DIRECT不因TUN软件存在而放行',async()=>{
+ for(const addresses of [['198.18.0.22','192.168.1.3'],['198.18.0.22','::1'],['198.18.0.22','169.254.169.254']]){
+  let calls=0;const browser={resolveProxy:async()=>{calls++;return 'PROXY 127.0.0.1:7890'},fetch:()=>{throw Error('must not fetch')}};
+  await assert.rejects(validateSessionUrl('https://album.example/',browser,new Map(),async()=>addresses.map(address=>({address}))),/内网/);assert.equal(calls,0);
+ }
+ for(const route of ['DIRECT','PROXY 192.168.1.3:7890','PROXY 127.0.0.1:7890; DIRECT']){
+  let sent=0;await assert.rejects(validateSessionUrl('https://album.example/',{resolveProxy:async()=>route,fetch:()=>{sent++;}},new Map(),async()=>[{address:'198.18.0.22'},{address:'8.8.8.8'}],{resourceKind:'page'}),e=>e.code==='proxy-route-unverified'&&/网页域名/.test(e.message));assert.equal(sent,0);
+ }
+});
+test('代理核验完成前路由发生变化时拒绝，不复用先前许可',async()=>{
+ let calls=0;const browser={resolveProxy:async()=>++calls===1?'PROXY 127.0.0.1:7890':'DIRECT',fetch:async url=>Response.json({Status:0,Question:[{name:'album.example',type:+new URL(url).searchParams.get('type')}],Answer:[{type:1,data:'8.8.8.8',TTL:30}]})};
+ await assert.rejects(validateSessionUrl('https://album.example/',browser,new Map(),async()=>[{address:'198.18.0.22'}]),/代理路径发生变化/);
+});
+test('普通公网不需要代理，网页与图片拒绝提示各自标明资源类型',async()=>{
+ const browser={resolveProxy:()=>{throw Error('not needed')}};await validateSessionUrl('https://album.example/',browser,new Map(),async()=>[{address:'8.8.8.8'}]);
+ for(const [resourceKind,label]of [['page','网页域名'],['image','图片域名']])await assert.rejects(validateSessionUrl('https://album.example/',{resolveProxy:async()=> 'DIRECT'},new Map(),async()=>[{address:'198.18.0.22'}],{resourceKind}),e=>e.message.startsWith(label)&&/DIRECT/.test(e.message));
+});

@@ -117,31 +117,89 @@ const browserSessionNetwork=new BrowserSessionNetwork({
 const browserPreview=new BrowserPreview({network:browserSessionNetwork,gallery:galleryTaskService,
   notify:state=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:preview-state',state);}});
 let browserReadChain=Promise.resolve();
+let paginationDiagnosticWrites=Promise.resolve();
+const cancelledPaginationCollections=new Set();
+function recordPaginationDiagnostic(input={}) {
+  const enums={event:['start','page','end','navigation','cancel-request'],mode:['automatic','ignore','retry-and-continue','single-page'],outcome:['success','failed','attempt','cancelled'],reason:['complete','user-cancelled','browser-verification','rate-limited','safety-blocked','single-page-complete','undiscovered-links','failed-pages','incomplete-content','unexpected-error'],resumeEntry:['none','continue','verify-and-resume','retry-or-continue'],code:['browser-verification','rate-limited','safety-blocked','page-navigation-failed','pagination-cancelled','page-error','http-error','unexpected-error','proxy-route-unverified']};
+  const record={time:new Date().toISOString()};
+  for(const [key,allowed]of Object.entries(enums))if(allowed.includes(input[key]))record[key]=input[key];
+  if(!record.event)return Promise.resolve();
+  if(/^[0-9a-f-]{36}$/i.test(input.collectionId||''))record.collectionId=input.collectionId;
+  if(record.event==='start'&&record.collectionId)cancelledPaginationCollections.delete(record.collectionId);
+  for(const key of ['current','total','successful','failed','pending','undiscovered','newLinks','durationMs'])if(Number.isSafeInteger(input[key])&&input[key]>=0&&input[key]<=1000000)record[key]=input[key];
+  if(typeof input.fallback==='boolean')record.fallback=input.fallback;
+  const operation=paginationDiagnosticWrites.catch(()=>{}).then(()=>require('node:fs/promises').appendFile(path.join(app.getPath('userData'),'pagination-diagnostics.jsonl'),JSON.stringify(record)+'\n'));
+  paginationDiagnosticWrites=operation;return operation;
+}
+async function waitForBrowserPage(contents) {
+  if(!contents||contents.isDestroyed())throw new Error('浏览器已经关闭，请重新打开后继续分页采集');
+  if(!contents.isLoadingMainFrame())return;
+  await new Promise((resolve,reject)=>{
+    const cleanup=()=>{clearTimeout(timer);contents.removeListener('did-stop-loading',done);contents.removeListener('destroyed',gone);};
+    const done=()=>{cleanup();resolve();},gone=()=>{cleanup();reject(new Error('浏览器已关闭'));};
+    const timer=setTimeout(()=>{cleanup();reject(new Error('分页加载超时，请在浏览器检查'));},25000);
+    contents.once('did-stop-loading',done);contents.once('destroyed',gone);
+  });
+}
 async function browserSnapshot(expectedOrigin=null) {
+  await waitForBrowserPage(browserController.view?.webContents);
   const page=await browserController.snapshot();
   if(expectedOrigin&&new URL(page.finalUrl).origin!==expectedOrigin)throw sessionError('网页跳转到验证或其他站点，请在浏览器核对后重试');
   if(/<title>\s*(?:Just a moment|Attention Required|Age Verification|年龄验证)/i.test(page.html)||/id=["']challenge-form["']/i.test(page.html))throw sessionError('网站仍在显示验证页面，请手动完成验证后再识别');
   await browserSessionNetwork.authorize(page.finalUrl);
   return page;
 }
-async function readBrowserPage(value) {
-  const url=await browserSessionNetwork.validateUrl(value),context=browserSessionNetwork.forSource(url.href);
+async function readBrowserPage(value,trace={}) {
+  const isCancelled=()=>cancelledPaginationCollections.has(trace.collectionId);
+  const checkCancelled=()=>{if(isCancelled())throw Object.assign(new Error('分页采集已取消'),{code:'pagination-cancelled'});};
+  checkCancelled();
+  const url=await browserSessionNetwork.validateUrl(value,{resourceKind:'page'}),context=browserSessionNetwork.forSource(url.href);
   if(!context)throw new Error('请先在内置浏览器打开并确认同一网站');
   await browserSessionNetwork.waitAllowed(url.href);
   const contents=browserController.view?.webContents;
   if(!contents||contents.isDestroyed())throw new Error('浏览器已经关闭，请重新打开后识别分页');
   browserSessionNetwork.strictContents.add(contents.id);
+  let navigationFallback=false;const started=Date.now();
   try {
-    await browserSnapshot(context.sourceOrigin);
-    if(contents.getURL()!==url.href&&!await browserController.followLink(url.href))await browserController.navigate(url.href);
-    if(contents.isLoadingMainFrame())await new Promise((resolve,reject)=>{
-      const done=()=>{clearTimeout(timer);contents.removeListener('destroyed',gone);resolve();};
-      const gone=()=>{clearTimeout(timer);contents.removeListener('did-stop-loading',done);reject(new Error('浏览器已关闭'));};
-      const timer=setTimeout(()=>{contents.removeListener('did-stop-loading',done);contents.removeListener('destroyed',gone);reject(new Error('分页加载超时，请在浏览器检查'));},25000);
-      contents.once('did-stop-loading',done);contents.once('destroyed',gone);
-    });
+    const settle=()=>waitForBrowserPage(contents);
+    const checkCurrent=async()=>{
+      try { await browserSnapshot(context.sourceOrigin); }
+      catch(error) {
+        // A failed page must not prevent moving to other already-known pages.
+        // Verification/permission/limit/security errors are never swallowed.
+        if(error.code!=='http-error'||new URL(contents.getURL()).origin!==context.sourceOrigin)throw error;
+      }
+    };
+    await checkCurrent();
+    let direct=false;
+    if(contents.getURL()!==url.href){
+      try { direct=!await browserController.followLink(url.href,{isCancelled}); }
+      catch(error) {
+        if(error.code!=='page-navigation-failed')throw error;
+        if(contents.isLoadingMainFrame()){contents.stop();await settle();}
+        await checkCurrent();
+        direct=true;navigationFallback=true;
+        await recordPaginationDiagnostic({event:'navigation',collectionId:trace.collectionId,current:trace.pageNumber,fallback:true,outcome:'attempt'}).catch(()=>{});
+      }
+      if(direct){
+        checkCancelled();
+        // One fallback only, using the existing Session navigation path. The
+        // caller still checks album/page/body before recording success.
+        await browserSessionNetwork.validateUrl(url.href,{resourceKind:'page'});
+        await browserSessionNetwork.waitAllowed(url.href);
+        checkCancelled();
+        await browserController.navigate(url.href);
+      }
+    }
+    await settle();
+    await browserSessionNetwork.waitAllowed(url.href);
     const page=await browserSnapshot(context.sourceOrigin);
+    page.navigationFallback=navigationFallback;
+    if(navigationFallback)await recordPaginationDiagnostic({event:'navigation',collectionId:trace.collectionId,current:trace.pageNumber,fallback:true,outcome:'success',durationMs:Date.now()-started}).catch(()=>{});
     return page;
+  } catch(error) {
+    if(navigationFallback)await recordPaginationDiagnostic({event:'navigation',collectionId:trace.collectionId,current:trace.pageNumber,fallback:true,outcome:'failed',code:error.code,durationMs:Date.now()-started}).catch(()=>{});
+    throw error;
   } finally {browserSessionNetwork.strictContents.delete(contents.id);}
 }
 
@@ -173,6 +231,7 @@ function errorResult(error) {
       code: error?.code || "unexpected-error",
       message: error?.message || "操作失败",
       status: error?.status ?? null,
+      retryAt: error?.retryAt ?? null,
       conflicts: error?.conflicts || []
     }
   };
@@ -475,8 +534,10 @@ function registerIpcHandlers() {
       if (!mainWindow || event.sender !== mainWindow.webContents) {
         throw Object.assign(new Error("网页读取请求来源无效"), { code: "forbidden" });
       }
+      await browserSessionNetwork.waitAllowed(payload?.url);
       return await pageFetcher.fetchHtml(payload?.url);
     } catch (error) {
+      if(error?.code==='rate-limited'&&error?.status===429){error.retryAt=Date.now()+retryDelay(error.retryAfter);await galleryTaskService.setRateLimit(new URL(payload.url).host,error.retryAt);}
       console.error("[page-fetch]", error?.cause || error);
       return errorResult(error);
     }
@@ -688,8 +749,13 @@ function registerIpcHandlers() {
   ipcMain.handle("browser:stop-auto-scroll", browserAction(() => browserController.stopAutoScroll()));
   ipcMain.handle("browser:close", browserAction(async () => {await browserController.browserSession?.cookies.flushStore();return browserController.close();}));
   ipcMain.handle('browser:snapshot',browserAction(()=>browserSnapshot()));
+  ipcMain.handle('pagination:diagnostic',async(event,payload)=>{requireReaderSender(event);await recordPaginationDiagnostic(payload);return {ok:true};});
+  ipcMain.handle('pagination:cancel',async(event,id)=>{
+    requireReaderSender(event);if(!/^[0-9a-f-]{36}$/i.test(id||''))throw new Error('分页任务标识无效');
+    cancelledPaginationCollections.add(id);await recordPaginationDiagnostic({event:'cancel-request',collectionId:id});return {ok:true};
+  });
   ipcMain.handle('browser:read-page',browserAction(payload=>{
-    const result=browserReadChain.then(()=>readBrowserPage(payload?.url));browserReadChain=result.catch(()=>{});return result;
+    const result=browserReadChain.then(()=>readBrowserPage(payload?.url,payload));browserReadChain=result.catch(()=>{});return result;
   }));
   ipcMain.handle('browser:preview-register',async(event,payload)=>{
     try{requireReaderSender(event);const items=Array.isArray(payload?.items)&&payload.items.length?sanitizeItems(payload.items):[];
@@ -889,7 +955,7 @@ app.whenReady().then(async () => {
   for(const target of [session.defaultSession,session.fromPartition('persist:tuxia-browser')]) {
     target.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,callback)=>{
       (async()=>{
-        if(browserSessionNetwork.strictContents.has(details.webContentsId))await browserSessionNetwork.validateUrl(details.url);
+        if(browserSessionNetwork.strictContents.has(details.webContentsId))await browserSessionNetwork.validateUrl(details.url,{resourceKind:details.resourceType==='image'?'image':['mainFrame','subFrame'].includes(details.resourceType)?'page':'resource'});
         if(details.resourceType==='image')await browserSessionNetwork.waitAllowed(details.url);
         callback({cancel:false});
       })().catch(()=>callback({cancel:true}));

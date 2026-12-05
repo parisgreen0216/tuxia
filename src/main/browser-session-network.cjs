@@ -25,25 +25,29 @@ async function verifyPublicDns(host,browserSession) {
   if(!records.length||records.some(privateAddress))throw new Error('域名未能确认仅指向公开地址，继续保持安全拦截');
   return {records,until:Date.now()+Math.max(0,ttl)*1000};
 }
-async function validateSessionUrl(value,browserSession,dnsCache=new Map(),lookup) {
-  return publicUrl(value,{lookup,proxyFakeIp:async url=>{
-    if(!localProxyRoute(await browserSession.resolveProxy(url.href)))return false;
+async function validateSessionUrl(value,browserSession,dnsCache=new Map(),lookup,{resourceKind='resource'}={}) {
+  const subject=resourceKind==='page'?'网页域名':resourceKind==='image'?'图片域名':'资源域名';
+  const refused=message=>Object.assign(new Error(message),{code:'proxy-route-unverified'});
+  return publicUrl(value,{lookup,allowMixedFakeIp:true,resourceKind,proxyFakeIp:async url=>{
+    const route=await browserSession.resolveProxy(url.href);
+    if(!localProxyRoute(route))throw refused(`${subject}使用了代理或测试专用地址（Fake-IP），但${String(route).trim()==='DIRECT'?'Electron 当前报告 DIRECT，无法可靠确认 TUN 的实际传输路径':'当前代理路径未通过安全核验'}。已停止解析；可检查代理的系统代理模式后重试，内网访问保护仍然开启。`);
     let entry=dnsCache.get(url.hostname);
     if(!entry||(!entry.then&&entry.until<=Date.now())) {
       entry=verifyPublicDns(url.hostname,browserSession);dnsCache.set(url.hostname,entry);
       try{entry=await entry;dnsCache.set(url.hostname,entry);}catch(e){dnsCache.delete(url.hostname);throw e;}
     } else entry=await entry;
+    if(await browserSession.resolveProxy(url.href)!==route)throw refused(`${subject}核验期间代理路径发生变化，已停止请求，请稍后重试。`);
     return entry.records.length>0&&entry.records.every(address=>!privateAddress(address));
   }});
 }
 class BrowserSessionNetwork {
   constructor({getSession,rateLimits,setRateLimit,validateUrl}) {
     this.getSession=getSession;this.rateLimits=rateLimits;this.setRateLimit=setRateLimit;this.dnsCache=new Map();
-    this.validateUrl=validateUrl||((value)=>validateSessionUrl(value,getSession(),this.dnsCache));
+    this.validateUrl=validateUrl||((value,options)=>validateSessionUrl(value,getSession(),this.dnsCache,undefined,options));
     this.sources=new Set();this.verification=new Set();this.strictContents=new Set();
   }
   async authorize(value) {
-    const url=await this.validateUrl(value);this.sources.add(url.origin);this.verification.delete(url.origin);
+    const url=await this.validateUrl(value,{resourceKind:'page'});this.sources.add(url.origin);this.verification.delete(url.origin);
     return this.forSource(url.href);
   }
   forSource(value) {
@@ -66,10 +70,10 @@ class BrowserSessionNetwork {
         if(key==='referer')referrer=item;
         else if(['accept','accept-language','range'].includes(key))headers[key]=item;
       }
-      await this.validateUrl(referrer);
+      await this.validateUrl(referrer,{resourceKind:'page'});
       headers['User-Agent']=browserSession.getUserAgent();
       for(let n=0;n<=5;n++) {
-        await this.validateUrl(current);await this.waitAllowed(current);
+        await this.validateUrl(current,{resourceKind:/image\//i.test(headers.accept||'')?'image':'resource'});await this.waitAllowed(current);
         const referrerUrl=new URL(referrer);referrerUrl.hash='';
         headers.Referer=referrerUrl.origin===new URL(current).origin?referrerUrl.href:referrerUrl.origin+'/';
         if(options.signal?.aborted)throw Object.assign(new Error('请求已取消'),{name:'AbortError'});

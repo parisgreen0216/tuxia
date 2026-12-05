@@ -55,5 +55,15 @@ export function createSimilarityUI(queue,ui,cache,getSource){
  };
  host.querySelector('#similarLevel').onchange=render;
  host.querySelector('#similarCancel').onclick=()=>{generation++;window.tuxiaDesktop.cancelGalleryCache();};
- return{reset:()=>{generation++;features.clear();currentGroups=[];failed=0;state='尚未检查';checkedSignature=null;groups.replaceChildren();refreshSummary();}};
+ return{
+  preserveCandidates:items=>{
+   if(active||checkedSignature!==signature())return;
+   const next=new Map(items.map(i=>[i.id,i]));
+   if(!queue.getAll().every(old=>{const item=next.get(old.id);return item&&item.url===old.url&&item.sourcePage===old.sourcePage;}))return;
+   const added=items.length-queue.getAll().length;
+   checkedSignature=JSON.stringify([...items].sort((a,b)=>a.order-b.order).map(i=>[i.id,i.url,i.sourcePage]));
+   if(added>0&&features.size)state='已保留已有检查，新增图片尚未检查';
+  },
+  reset:()=>{generation++;features.clear();currentGroups=[];failed=0;state='尚未检查';checkedSignature=null;groups.replaceChildren();refreshSummary();}
+ };
 }

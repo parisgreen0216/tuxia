@@ -1,6 +1,6 @@
 {
   "name": "tuxia",
-  "version": "0.8.3",
+  "version": "0.8.4",
   "private": true,
   "description": "图匣：网页图片采集、筛选与下载的 Windows 桌面工具",
   "main": "src/main/main.cjs",

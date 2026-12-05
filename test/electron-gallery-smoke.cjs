@@ -70,6 +70,7 @@ async function run(){
     const galleryTasks=new GalleryTaskService({onProgress:p=>window?.webContents.send('downloads:progress',p)});
     const directory=()=>({ok:true,directory:root,available:true,nextNumber:1,hasNonstandardFiles:false});
     const handlers={
+      'pagination:diagnostic':()=>({ok:true}),
       'browser:preview-register':()=>({ok:true,browserSession:false,sources:[]}),
       'app:version':()=>require('../package.json').version,
       'editing:paste':()=>{pasteCalls++;window.webContents.insertText(url);},
@@ -101,7 +102,9 @@ async function run(){
     assert.equal(pasteCalls,1);
     await evaluate(`document.querySelector('#urlInput').value=${JSON.stringify(url)};document.querySelector('#startBtn').click()`);
     await waitFor(window,"document.querySelectorAll('#imageGrid .card').length===5");
-    assert.match(await evaluate("document.querySelector('#gallerySummaryText').textContent"),/2\/2 页 · 5 张/);
+    const galleryText=await evaluate("document.querySelector('#gallerySummaryText').textContent");
+    assert.match(galleryText,/已成功2\/2页/);
+    assert.match(galleryText,/已识别5张/);
     assert.equal(await evaluate("document.querySelector('#selectedCount').textContent"),'5 张');
     assert.equal(await evaluate("typeof require"),'undefined');
     await evaluate("document.querySelector('#downloadBtn').click();document.querySelector('#homeBrandBtn').click()");

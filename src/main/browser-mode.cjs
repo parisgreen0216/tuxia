@@ -114,7 +114,10 @@ class BrowserModeController {
     contents.once("destroyed", () => this.assist.stopAll("destroyed").catch(() => {}));
     contents.on("did-start-loading", () => this.emitState("loading"));
     contents.on("did-stop-loading", () => this.emitState("loaded"));
-    contents.on("did-navigate", (_event, url) => this.emitState(contents.isLoadingMainFrame?.() ? "loading" : "loaded", { url }));
+    contents.on("did-navigate", (_event, url, httpResponseCode) => {
+      this.mainResponse = { url, status: Number.isInteger(httpResponseCode) && httpResponseCode > 0 ? httpResponseCode : 200 };
+      this.emitState(contents.isLoadingMainFrame?.() ? "loading" : "loaded", { url });
+    });
     contents.on("did-navigate-in-page", (_event, url) => this.emitState(contents.isLoadingMainFrame?.() ? "loading" : "loaded", { url }));
     contents.on("will-navigate", (event) => {
       try { normalizeBrowserUrl(event.url); }
@@ -208,6 +211,10 @@ class BrowserModeController {
     if(!contents||contents.isDestroyed())throw new Error('请先在内置浏览器打开并验证网页');
     if(contents.isLoadingMainFrame())throw new Error('网页仍在加载，请加载完成后重试');
     const finalUrl=normalizeBrowserUrl(contents.getURL());
+    const status=this.mainResponse?.url===finalUrl?this.mainResponse.status:200;
+    if(status===401||status===403)throw Object.assign(new Error(`网站返回 HTTP ${status}，请在浏览器确认访问权限后继续`),{code:'browser-verification',status});
+    if(status===429)throw Object.assign(new Error('网站返回 HTTP 429，已停止分页采集，请遵守限流等待时间'),{code:'rate-limited',status});
+    if(status>=400)throw Object.assign(new Error(`分页返回 HTTP ${status}`),{code:'http-error',status});
     const data=await contents.executeJavaScript(`(() => {
       const candidates=new Set(document.querySelectorAll('dialog[open],[aria-modal="true"],[role="dialog"],[id*="age"],[class*="age"]'));
       for(let node=document.elementFromPoint(innerWidth/2,innerHeight/2),i=0;node&&i<12;node=node.parentElement,i++)if(getComputedStyle(node).position==='fixed')candidates.add(node);
@@ -228,22 +235,25 @@ class BrowserModeController {
     if(data.verificationVisible)throw Object.assign(new Error('网站仍显示年龄验证，请由用户手动完成后再采集'),{code:'browser-verification'});
     if(Buffer.byteLength(data.html)>20*1024*1024)throw new Error('网页内容过大，无法安全读取');
     if(data.documentUrl!==finalUrl||data.readyState==='loading')throw new Error('网页尚未完成导航，请加载完成后重试');
-    return {ok:true,...data,finalUrl,status:200,contentType:'text/html',charset:'utf-8'};
+    return {ok:true,...data,finalUrl,status,contentType:'text/html',charset:'utf-8'};
   }
 
-  async followLink(value) {
+  async followLink(value,{isCancelled=()=>false}={}) {
     const contents=this.view?.webContents;if(!contents||contents.isDestroyed())throw new Error('浏览器已关闭');
     const target=new URL(value);target.hash='';
     const canonical=url=>{const parsed=new URL(url);parsed.hash='';return parsed.href;};
     const pageState=()=>contents.executeJavaScript(`(()=>{const root=document.querySelector('article,main')||document;return {url:location.href,epoch:performance.timeOrigin,ready:document.readyState,signature:[...root.querySelectorAll('img')].filter(i=>i.getClientRects().length).map(i=>i.getAttribute('data-original')||i.getAttribute('data-src')||i.currentSrc||i.src).join('\\n')}})()`);
     const before=await pageState();
-    const point=await contents.executeJavaScript(`(()=>{const target=${JSON.stringify(target.href)};const a=[...document.querySelectorAll('a[href]')].find(a=>{try{const u=new URL(a.href);u.hash='';return u.href===target;}catch{return false;}});if(!a)return null;a.scrollIntoView({block:'center'});const r=a.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),top=document.elementFromPoint(x,y);if(!r.width||!r.height||!(top===a||a.contains(top)))throw new Error('分页入口被遮挡，请在浏览器处理弹层后继续');return {x,y};})()`);
+    const point=await contents.executeJavaScript(`(async()=>{const target=${JSON.stringify(target.href)};const a=[...document.querySelectorAll('a[href]')].find(a=>{try{const u=new URL(a.href);u.hash='';return u.href===target;}catch{return false;}});if(!a)return null;a.scrollIntoView({block:'center',behavior:'instant'});await new Promise(resolve=>{const timer=setTimeout(resolve,200);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timer);resolve()}));});const r=a.getBoundingClientRect(),x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height/2),top=document.elementFromPoint(x,y);if(!r.width||!r.height||!(top===a||a.contains(top)))return {blocked:true};return {x,y};})()`);
     if(!point)return false;
+    if(isCancelled())throw Object.assign(new Error('分页采集已取消'),{code:'pagination-cancelled'});
+    if(point.blocked)throw Object.assign(new Error('分页入口被遮挡'),{code:'page-navigation-failed'});
     this.pageNavigationTarget=target.href;
     try{
     contents.focus();
     contents.sendInputEvent({type:'mouseDown',...point,button:'left',clickCount:1});contents.sendInputEvent({type:'mouseUp',...point,button:'left',clickCount:1});
     const end=Date.now()+25000;while(Date.now()<end){
+      if(isCancelled())throw Object.assign(new Error('分页采集已取消'),{code:'pagination-cancelled'});
       if(contents.isDestroyed())throw new Error('浏览器已关闭');
       if(!contents.isLoadingMainFrame()&&canonical(contents.getURL())===target.href){try{
         const after=await pageState();
@@ -255,7 +265,7 @@ class BrowserModeController {
       }catch{}}
       await new Promise(r=>setTimeout(r,60));
     }
-    throw new Error('网页未完成正常分页导航，请在浏览器核对');
+    throw Object.assign(new Error('网页未完成正常分页导航，请在浏览器核对'),{code:'page-navigation-failed'});
     }finally{this.pageNavigationTarget=null;}
   }
 
@@ -265,6 +275,7 @@ class BrowserModeController {
     this.assist.stopAll("closed").catch(() => {});
     const view = this.view;
     this.view = null;
+    this.mainResponse = null;
     if (!this.hostWindow.isDestroyed?.()) this.hostWindow.contentView.removeChildView(view);
     if (!view.webContents.isDestroyed?.()) view.webContents.close();
     return { active: false };

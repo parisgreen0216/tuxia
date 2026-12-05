@@ -44,6 +44,7 @@ test("浏览器工具栏、加载状态和已选缩略图区正确更新", async
     onBack: () => calls.push(["back"]), onForward() {}, onReload() {}, onNavigate() {}, onFinish() {}, onReturn() {},
     onStartSelection: () => calls.push(["start-selection"]),
     onCancelSelection: () => calls.push(["cancel-selection"]),
+    onCancelPagination:()=>calls.push(['cancel-pagination']),
     onStartAutoScroll: () => calls.push(["start-scroll"]),
     onStopAutoScroll: () => calls.push(["stop-scroll"]),
     onSaveScrollSettings: async (value) => { calls.push(["settings", value]); return value; }
@@ -55,6 +56,12 @@ test("浏览器工具栏、加载状态和已选缩略图区正确更新", async
   ui.setState({ status: "loaded", url: "https://example.test/gallery", canGoBack: true, canGoForward: false });
   ui.setState({status:'loading'});assert.equal(document.querySelector('#browserAlbumBtn').disabled,true);assert.equal(document.querySelector('#browserFinishBtn').disabled,true);assert.equal(document.querySelector('#browserReturnBtn').disabled,false);
   ui.setState({status:'loaded',canGoBack:true});assert.equal(document.querySelector('#browserAlbumBtn').disabled,false);
+  ui.setEnding(true);assert.match(document.querySelector('#browserResolveStatus').textContent,/正在完成/);
+  ui.showAssistMessage('网络核验失败，可重试');ui.setEnding(false);
+  assert.equal(document.querySelector('#browserResolveStatus').textContent,'');
+  assert.equal(document.querySelector('#browserReturnBtn').disabled,false);
+  assert.match(document.querySelector('#browserAssistStatus').textContent,/可重试/);
+  ui.setPaginationRunning(true);ui.setEnding(true);assert.equal(document.querySelector('#browserFinishBtn').disabled,false);document.querySelector('#browserFinishBtn').click();assert.equal(calls.at(-1)[0],'cancel-pagination');ui.setPaginationRunning(false);ui.setEnding(false);
   const items = [0, 1, 2].map((index) => createImageEntry({
     id: `item-${index}`, url: `https://example.test/${index}.jpg`, order: index,
     status: index === 2 ? "probing" : "ready"

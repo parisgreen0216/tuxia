@@ -1,13 +1,13 @@
 // Host-side staging only. Installations run exclusively inside Windows Sandbox.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),sharp=require('sharp');
-const version=require('../package.json').version,root=path.resolve(process.argv[2]||'dist/tuxia-083-test-20261201'),input=path.join(root,'sandbox-input'),output=path.join(root,'sandbox-supervised');
+const version=require('../package.json').version,previousVersion='0.8.3',root=path.resolve(process.argv[2]||'dist/tuxia-084-test-20261205'),input=path.join(root,'sandbox-input'),output=path.join(root,'sandbox-supervised');
 const digest=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 (async()=>{
  for(const dir of [input,output,path.join(input,'fixtures')])fs.mkdirSync(dir,{recursive:true});
  const packageName=fs.existsSync(path.join(root,'package-release',`图匣-v${version}-Setup.exe`))?'package-release':fs.existsSync(path.join(root,'package-final',`图匣-v${version}-Setup.exe`))?'package-final':'package';
- const old=path.resolve('release-archive/v0.8.2/图匣-v0.8.2-Setup.exe'),current=path.join(root,packageName,`图匣-v${version}-Setup.exe`);
- if(digest(old)!=='e0c717bcca14cde802157d8106d8b6d0e7969b7039749d4f6375023bd6894c8f')throw Error('0.8.2 installer does not match archive');
- for(const [from,to]of [[old,'setup082.exe'],[current,'setup083.exe'],[process.execPath,'node.exe'],['test/installed-release.cjs','guest.cjs'],['test/installed-supervisor.cjs','supervisor.cjs'],['test/test-isolation.cjs','test-isolation.cjs']])fs.copyFileSync(from,path.join(input,to));
+ const old=path.resolve(`release-archive/v${previousVersion}/图匣-v${previousVersion}-Setup.exe`),current=path.join(root,packageName,`图匣-v${version}-Setup.exe`);
+ if(digest(old)!=='362f36819cb5995e19b6019649dc8d43999cca02565012b2a3bcf2fb6134fe6b')throw Error('0.8.3 installer does not match archive');
+ for(const [from,to]of [[old,`setup${previousVersion.replaceAll('.','')}.exe`],[current,`setup${version.replaceAll('.','')}.exe`],[process.execPath,'node.exe'],['test/installed-release.cjs','guest.cjs'],['test/installed-supervisor.cjs','supervisor.cjs'],['test/test-isolation.cjs','test-isolation.cjs']])fs.copyFileSync(from,path.join(input,to));
  const samples=await require('../test/similarity-samples.cjs').samples(),base=await sharp(samples[0]).resize(1200,1600).png().toBuffer();
  const images=[await sharp(base).jpeg({quality:93}).toBuffer(),null,await sharp(samples[7]).resize(1600,1200).webp().toBuffer(),base,await sharp(base).resize(799,1000).png().toBuffer(),await sharp(samples[5]).resize(1600,1200).jpeg().toBuffer()];images[1]=images[0];
  const fixtures=[];for(const [i,b]of images.entries()){fs.writeFileSync(path.join(input,'fixtures',i+'.image'),b);fs.writeFileSync(path.join(input,'fixtures','b'+i+'.image'),await sharp(b).modulate({brightness:.5}).png().toBuffer());fs.writeFileSync(path.join(input,'fixtures','t'+i+'.image'),await sharp(b).resize(333,500,{fit:'inside'}).jpeg().toBuffer());fixtures.push({i,sha256:crypto.createHash('sha256').update(b).digest('hex'),...await sharp(b).metadata()});}

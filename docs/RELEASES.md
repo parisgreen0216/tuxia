@@ -8,12 +8,13 @@
 
 | 版本 | 类型 | 安装包情况 | 源码对应关系 |
 | --- | --- | --- | --- |
+| v0.8.4 | 测试版、GitHub预发布 | 127,769,418字节；隔离安装及0.8.3覆盖升级验收记录见更新日志 | v0.8.4标签；包内67份正式文件与源码核验 |
 | v0.8.3 | 测试版、GitHub预发布 | 127,680,370字节；本轮Windows Sandbox安装与0.8.2升级验收 | v0.8.3标签；包内66份正式文件与源码核验 |
 | v0.8.2 | 测试版、GitHub预发布 | 127,677,727字节；Windows Sandbox实际安装及0.8.1覆盖升级通过 | v0.8.2标签；包内正式模块与提交源码核验 |
 | v0.8.1 | 测试版、GitHub预发布 | 已验收的127,668,114字节安装包 | v0.8.1标签；正式源码与包内源码核验 |
 | v0.8.0 | 历史测试安装包 | 保留2026-11-03网络修复构建 | 既有v0.8.0标签保留；该二进制精确构建提交未知 |
 
-最近三份完整安装版本为0.8.3、0.8.2、0.8.1。0.8.0及更早的归档与标签继续保留。0.7.0安装包仍然缺失，其源码标签及历史说明继续保留，不使用新构建冒充历史安装程序。
+最近三份完整安装版本为0.8.4、0.8.3、0.8.2。0.8.1及更早的归档与标签继续保留。0.7.0安装包仍然缺失，其源码标签及历史说明继续保留，不使用新构建冒充历史安装程序。
 
 ## 后续归档流程
 
@@ -23,7 +24,7 @@
 4. 使用归档脚本保存完整副本，例如：
 
    ```powershell
-   node scripts/archive-release.cjs --installer=<安装包路径> --version=0.8.3 --sha256=<预先核对的SHA-256> --built-at=<ISO时间> --tag=v0.8.3 --commit=<已提交SHA> --release-url=https://github.com/parisgreen0216/tuxia/releases/tag/v0.8.3
+   node scripts/archive-release.cjs --installer=<安装包路径> --version=0.8.4 --sha256=<预先核对的SHA-256> --built-at=<ISO时间> --tag=v0.8.4 --commit=<已提交SHA> --release-url=https://github.com/parisgreen0216/tuxia/releases/tag/v0.8.4
    ```
 
 5. 在对应GitHub Release上传安装包、manifest和校验清单；测试包始终标记prerelease，不自动标为最新稳定版。

@@ -9,6 +9,7 @@ export async function fetchPageHtml(url) {
     const error = new Error(result?.error?.message || "页面读取失败");
     error.code = result?.error?.code || "read-failed";
     error.status = result?.error?.status;
+    error.retryAt = result?.error?.retryAt;
     throw error;
   }
   return result;

@@ -142,7 +142,7 @@ class PageFetcher {
       if (!response.ok) {
         controller.abort();
         if (response.status === 404) throw new PageFetchError("网页不存在或地址已经失效，请检查网址", "page-not-found", { status: 404 });
-        if (response.status === 429) throw new PageFetchError("网站请求过于频繁，已暂停读取，请稍后再试", "rate-limited", { status: 429 });
+        if (response.status === 429) throw new PageFetchError("网站请求过于频繁，已暂停读取，请稍后再试", "rate-limited", { status: 429, retryAfter: response.headers.get("retry-after") });
         if (response.status === 403) {
           const cloudflare = /cloudflare/i.test(response.headers.get("server") || "") || Boolean(response.headers.get("cf-ray"));
           throw new PageFetchError(cloudflare

@@ -26,6 +26,7 @@ export function createBrowserUI(handlers) {
   };
   let active = false;
   let ending = false;
+  let paginationRunning = false;
   let pageLoading = false, previewError = null;
   let previewGeneration = 0, previewSignature = '', selectionItems = [];
   let assistState = { selectionActive: false, autoScroll: { active: false, step: 0, maxSteps: 500, imageCount: 0 } };
@@ -156,7 +157,8 @@ export function createBrowserUI(handlers) {
 
   function setEnding(value) {
     ending = Boolean(value);
-    elements.finish.disabled = ending || pageLoading;
+    elements.finish.disabled = paginationRunning ? false : ending || pageLoading;
+    elements.finish.textContent=paginationRunning?'取消分页采集':'结束采集';
     elements.returnButton.disabled = ending;
     elements.go.disabled = ending;
     elements.address.disabled = ending;
@@ -165,6 +167,10 @@ export function createBrowserUI(handlers) {
     if(elements.album)elements.album.disabled=ending || pageLoading;
     elements.scrollSettingsButton.disabled = ending;
     if (ending) elements.resolveStatus.textContent = "正在完成候选解析…";
+    else {
+      const pending=selectionItems.reduce((count,item)=>count+item.candidates.filter(candidate=>['pending','probing'].includes(candidate.probeStatus)).length,0);
+      elements.resolveStatus.textContent=pending?`正在解析 ${pending} 个候选`:(selectionItems.length?'候选解析完成':'');
+    }
   }
 
   elements.back.addEventListener("click", () => handlers.onBack());
@@ -172,7 +178,7 @@ export function createBrowserUI(handlers) {
   elements.reload.addEventListener("click", () => handlers.onReload());
   elements.go.addEventListener("click", () => handlers.onNavigate(elements.address.value));
   elements.address.addEventListener("keydown", (event) => { if (event.key === "Enter") handlers.onNavigate(elements.address.value); });
-  elements.finish.addEventListener("click", () => { if (!ending) handlers.onFinish(); });
+  elements.finish.addEventListener("click", () => { if(paginationRunning)handlers.onCancelPagination?.();else if (!ending) handlers.onFinish(); });
   elements.album?.addEventListener('click',()=>{if(!ending)handlers.onAlbum?.();});
   elements.returnButton.addEventListener("click", () => { if (!ending) handlers.onReturn(); });
   elements.select.addEventListener("click", () => {
@@ -206,6 +212,7 @@ export function createBrowserUI(handlers) {
 
   return {
     show, hide, setState, setAssistState, setScrollSettings, readScrollSettings, showAssistMessage,
-    renderSelection, previewState, setVerificationReturn, setEnding, reportBounds, isActive: () => active
+    renderSelection, previewState, setVerificationReturn, setEnding,
+    setPaginationRunning:value=>{paginationRunning=Boolean(value);setEnding(ending);},reportBounds, isActive: () => active
   };
 }

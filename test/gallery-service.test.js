@@ -129,10 +129,10 @@ test('跨页重复源地址保留原位置并提示，外部资源只提示不�
   assert.ok(result.warnings.some(note=>note.includes('外部下载入口')));
 });
 
-test('超出分页和图片上限时明确标记不完整',async()=>{
+test('保留图片数量上限，但第31页不会因固定页数限制被跳过',async()=>{
   const html=`<title>作品 ( Page 1 / 31 )</title><h1>作品</h1><article class="gallery">${images('a-',5)}</article>
     <nav class="pagination"><a href="?page=31">31</a></nav>`;
-  const result=await collectGallery(page(html),{parser,fetchPage:async()=>{throw new Error('不应请求');},maxPages:3,maxImages:3});
+  let requests=0;const result=await collectGallery(page(html),{parser,fetchPage:async()=>{requests++;throw new Error('模拟分页失败');},maxImages:3});assert.equal(requests,1);
   assert.equal(result.complete,false);
   assert.equal(result.images.length,3);
   assert.ok(result.warnings.some(note=>note.includes('安全上限')));

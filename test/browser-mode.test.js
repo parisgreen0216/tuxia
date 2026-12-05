@@ -83,6 +83,15 @@ test('提交分页地址时仍在加载则保持加载状态，停止加载后�
   contents.isLoadingMainFrame=()=>false;contents.emit('did-stop-loading');assert.equal(sent.at(-1).payload.status,'loaded');controller.close();
 });
 
+test('分页HTTP错误保留真实状态，权限和限流不能按正常正文读取',async()=>{
+ for(const [status,code]of [[401,'browser-verification'],[403,'browser-verification'],[429,'rate-limited'],[503,'http-error']]){
+  const {controller}=harness();await controller.open('https://example.test/page');
+  const contents=controller.view.webContents;contents.isLoadingMainFrame=()=>false;
+  contents.emit('did-navigate',{},contents.url,status);
+  await assert.rejects(controller.snapshot(),e=>e.code===code&&e.status===status);controller.close();
+ }
+});
+
 test("浏览器模式创建和销毁WebContentsView并使用独立持久化Session", async () => {
   const value = harness();
   await value.controller.open("example.test");

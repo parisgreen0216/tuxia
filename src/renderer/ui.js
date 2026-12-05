@@ -375,10 +375,12 @@ export function createUI(queue) {
     const expected = result.expectedPageCount ?? pageCount;
     const pageCounts = pageCount > 1 ? `（各页 ${result.pages.map((page) => page.count).join("＋")} 张）` : "";
     elements.gallerySummaryText.textContent = `${result.complete ? "已识别" : "部分识别"}：${pageCount}/${expected} 页 · ${result.images.length} 张图片${pageCounts}${result.declaredImages ? ` · 网页标称 ${result.declaredImages} 张` : ""} · 正文判断${result.confidence === "high" ? "较可靠" : "需核对"}`;
+    if(result.pageStates){const success=result.pageStates.filter(p=>p.status==='success').length,failed=result.pageStates.filter(p=>p.status==='failed').length,ignored=result.pageStates.filter(p=>p.status==='ignored').length,pending=result.pageStates.filter(p=>p.status==='pending').length,unknown=result.undiscoveredPageCount??Math.max(0,expected-result.pageStates.length);const reason={'browser-verification':'需要网站验证','rate-limited':'网站限流等待','safety-blocked':'安全检查未通过','user-cancelled':'用户已取消','single-page-complete':'本页操作完成，整套尚未完成','undiscovered-links':'队列已处理，仍缺真实分页链接','failed-pages':'仍有失败页待处理'}[result.stopReason];elements.gallerySummaryText.textContent=(result.status==='paused'?'采集已暂停':result.status==='cancelled'?'采集已取消':result.complete?'采集完成':'部分完成')+' · 当前第'+result.currentPage+'页 | 已成功'+success+'/'+expected+'页 | 失败'+failed+'页 | 已知待处理'+pending+'页 | 未发现链接'+unknown+'页 | 已忽略'+ignored+'页 · 已识别'+result.images.length+'张'+(reason?' · '+reason:'');}
     refreshGalleryCandidateSummary();
     const failures = result.failures || [];
-    const notes = [...(result.warnings || []), ...failures.slice(0, 5).map((item) =>
-      `第 ${item.number} ${item.url?.includes("photoShow") ? "张详情" : "页"}失败：${item.error}`)];
+    const notes = [...(result.warnings || []).slice(0,5), ...failures.slice(0, 5).map((item) =>
+      Number.isInteger(item.number)?`第 ${item.number} ${item.url?.includes("photoShow") ? "张详情" : "页"}失败：${item.error}`:item.error),...(result.undiscoveredPageCount?[`${result.undiscoveredPageCount} 个分页尚未发现真实导航链接，整套采集尚未完整`]:[])];
+    if((result.warnings||[]).length>5)notes.push('另有 '+(result.warnings.length-5)+' 项采集提示');
     if (failures.length > 5) notes.push(`另有 ${failures.length - 5} 项失败，暂不能认定整套完整`);
     elements.galleryWarnings.textContent = notes.join("；");
   }
