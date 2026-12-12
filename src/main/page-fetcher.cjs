@@ -107,11 +107,13 @@ class PageFetcher {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxHtmlBytes = options.maxHtmlBytes ?? DEFAULT_MAX_HTML_BYTES;
     this.userAgent = options.userAgent ?? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+    this.onDiagnostic = options.onDiagnostic || (()=>{});
   }
 
   async fetchHtml(value) {
     const requestedUrl = parseHttpUrl(value);
     const controller = new AbortController();
+    const started=Date.now();let phase='request';
     let timedOut = false;
     const timeout = setTimeout(() => {
       timedOut = true;
@@ -133,16 +135,20 @@ class PageFetcher {
         });
       } catch (error) {
         if (timedOut || error?.name === "AbortError") {
-          throw new PageFetchError("请求超时，请稍后重试", "request-timeout");
+          throw new PageFetchError("连接网站超时，请检查当前网络或代理后重试", "request-timeout", {phase,cause:error});
         }
+        if(['browser-verification','rate-limited','proxy-route-unverified','dns-verification-failed','forbidden'].includes(error?.code))throw error;
+        if(/内网|不允许访问|安全核验|安全拦截/.test(error?.message||''))throw new PageFetchError(error.message,'unsafe-url',{cause:error,phase});
         throw new PageFetchError("网络连接失败，请检查当前网络或代理设置后重试", "connection-failed", { cause: error });
       }
 
+      phase='headers';
       const finalUrl = parseHttpUrl(response.finalUrl || response.url || requestedUrl.href).href;
       if (!response.ok) {
         controller.abort();
         if (response.status === 404) throw new PageFetchError("网页不存在或地址已经失效，请检查网址", "page-not-found", { status: 404 });
         if (response.status === 429) throw new PageFetchError("网站请求过于频繁，已暂停读取，请稍后再试", "rate-limited", { status: 429, retryAfter: response.headers.get("retry-after") });
+        if (response.status === 401) throw new PageFetchError('网站要求登录或验证，请在内置浏览器正常完成后继续','browser-verification',{status:401});
         if (response.status === 403) {
           const cloudflare = /cloudflare/i.test(response.headers.get("server") || "") || Boolean(response.headers.get("cf-ray"));
           throw new PageFetchError(cloudflare
@@ -159,10 +165,11 @@ class PageFetcher {
         throw new PageFetchError("该网址不是可解析的网页。", "not-html");
       }
       let buffer;
+      phase='body';
       try {
         buffer = await readLimitedBody(response, this.maxHtmlBytes, controller);
       } catch (error) {
-        if (timedOut) throw new PageFetchError("请求超时，请稍后重试", "request-timeout");
+        if (timedOut) throw new PageFetchError("网页响应未完整返回，读取超时，请稍后重试", "request-timeout", {phase,cause:error});
         throw error;
       }
       if (decision === "inspect" && !looksLikeHtml(buffer)) {
@@ -183,6 +190,10 @@ class PageFetcher {
         charset: decoded.charset,
         byteLength: buffer.length
       };
+    } catch(error) {
+      error.phase ||= phase;error.durationMs=Date.now()-started;
+      this.onDiagnostic({event:'error',stage:'page',url:requestedUrl.href,phase:error.phase,durationMs:error.durationMs,code:error.code,causeCode:error.cause?.code||error.cause?.cause?.code||error.cause?.name,status:error.status});
+      throw error;
     } finally {
       clearTimeout(timeout);
     }

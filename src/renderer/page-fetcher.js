@@ -10,6 +10,8 @@ export async function fetchPageHtml(url) {
     error.code = result?.error?.code || "read-failed";
     error.status = result?.error?.status;
     error.retryAt = result?.error?.retryAt;
+    error.phase = result?.error?.phase;
+    error.durationMs = result?.error?.durationMs;
     throw error;
   }
   return result;

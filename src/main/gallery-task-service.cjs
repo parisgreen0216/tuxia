@@ -84,6 +84,7 @@ class GalleryTaskService {
     this.previewPins = new Set();
     this.cacheRegistration = Promise.resolve();
     this.cacheBusy = false;
+    this.observe = options.observe || (() => {});
   }
 
   cacheSignature(galleryUrl, items) {
@@ -91,15 +92,15 @@ class GalleryTaskService {
     return crypto.createHash('sha256').update(JSON.stringify([galleryUrl, candidates])).digest('hex');
   }
 
-  async cacheFor(id, galleryUrl, taskId = null) {
+  async cacheFor(id, galleryUrl, taskId = null, stage = 'content-check') {
     if (!this.cacheRoot || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id || '')) return null;
     const root = path.join(this.cacheRoot, id);
     const manifest = JSON.parse(await fs.readFile(path.join(root, 'owner.json'), 'utf8'));
     if (manifest.owner !== 'tuxia-content-cache-v1' || manifest.id !== id || manifest.galleryUrl !== galleryUrl) return null;
     if (taskId && manifest.taskId !== taskId) return null;
     if (manifest.context !== await this.cacheContext(galleryUrl,manifest.network)) return null;
-    const manager = this.managerFactory(() => {}, galleryUrl, null, manifest.network);
-    return new ContentCache(root, { fetchImpl: manager.fetch, rateLimits: () => this.rateLimits(), setRateLimit: (host, until) => this.setRateLimit(host, until) });
+    const manager = this.managerFactory(() => {}, galleryUrl, null, manifest.network, stage);
+    return new ContentCache(root, { fetchImpl: manager.fetch, observe:event=>this.observe({...event,stage}), rateLimits: () => this.rateLimits(), setRateLimit: (host, until) => this.setRateLimit(host, until) });
   }
 
   async candidateCache(galleryUrl, items, {create=true,preview=false,extend=false,reuseId=null}={}) {
@@ -129,13 +130,26 @@ class GalleryTaskService {
   async previewOriginal(cacheId,galleryUrl,item,{fetch=true,signal}={}) {
     const root=path.join(this.cacheRoot,cacheId),owner=JSON.parse(await fs.readFile(path.join(root,'owner.json'),'utf8'));
     if(!(owner.items||[]).some(old=>old.url===item.url&&old.sourcePage===item.sourcePage))throw new Error('预览图片不属于当前采集队列');
-    const cache=await this.cacheFor(cacheId,galleryUrl);if(!cache)throw Object.assign(new Error('预览会话已变化，请重新采集'),{code:'browser-verification'});
-    const cached=await cache.lookup(item.url,item.sourcePage);if(cached)return cached;
+    const cache=await this.cacheFor(cacheId,galleryUrl,null,'preview');if(!cache)throw Object.assign(new Error('预览会话已变化，请重新采集'),{code:'browser-verification'});
+    const cached=await cache.lookup(item.url,item.sourcePage);if(cached){this.observe({event:'cache-hit',stage:'preview',url:item.url,sourcePage:item.sourcePage});return cached;}
     if(!fetch||this.running)throw Object.assign(new Error('预览暂不可用，请等待当前操作完成'),{code:'preview-busy'});
     if(signal?.aborted)throw Object.assign(new Error('预览已取消'),{name:'AbortError'});
     const abort=()=>cache.cancel();signal?.addEventListener('abort',abort,{once:true});
     try {const result=await cache.get(item.url,item.sourcePage,{signal});if(!result.ok)throw Object.assign(new Error('网站限流，预览已暂停'),{code:result.code,retryAt:result.retryAt});return await cache.lookup(item.url,item.sourcePage);}
     finally {signal?.removeEventListener('abort',abort);}
+  }
+
+  async attachResumeCache(task) {
+    if(task.cacheId||task.network)return;
+    const items=task.rows.map(row=>({url:row.url,sourcePage:row.sourcePage||task.galleryUrl}));
+    const id=await this.candidateCache(task.galleryUrl,items,{create:false});if(!id)return;
+    const file=path.join(this.cacheRoot,id,'owner.json'),owner=JSON.parse(await fs.readFile(file,'utf8'));
+    // Adopting public bytes must never change the original task's Session.
+    if(owner.taskId||owner.network||!(['node-default','node-global-fetch-v1'].includes(owner.context)||/^public-session-fetch-v1:[a-f0-9]{64}$/.test(owner.context))||!await this.cacheFor(id,task.galleryUrl))return;
+    if(!items.every(item=>(owner.items||[]).some(old=>old.url===item.url&&old.sourcePage===item.sourcePage)))return;
+    owner.taskId=task.id;await fs.writeFile(file+'.tmp',JSON.stringify(owner));await fs.rename(file+'.tmp',file);
+    task.cacheId=id;task.contentDecision={cacheId:id,candidates:owner.items,checks:owner.checks||[],selected:items};
+    await this.save(task);
   }
 
   async prepareCache({ galleryUrl, items, cacheId = null, similarity = false }) {
@@ -163,7 +177,7 @@ class GalleryTaskService {
       for (const name of await fs.readdir(root)) {
         if (/^[0-9a-f]{64}-[0-9a-f-]{36}\.part$|^[0-9a-f]{64}\.json\.[0-9a-f-]{36}\.part$/i.test(name)) await fs.unlink(path.join(root,name));
       }
-      const cache = await this.cacheFor(id, galleryUrl);
+      const cache = await this.cacheFor(id, galleryUrl, null, similarity?'similarity':'content-check');
       if (!cache) throw new Error('缓存请求上下文已经变化，请创建新的校验任务');
       this.activeCache = cache;
       const results = [];
@@ -461,11 +475,10 @@ class GalleryTaskService {
         this.pendingCaches.delete(this.cacheSignature(galleryUrl, items));
       } else {
         task = await this.reconcile(task);
-        if (task.retryAt && Date.now() < task.retryAt) {
-          task.status = 'paused'; task.pauseReason = 'rate-limited';
-          await this.save(task);
-          return this.summary(task);
-        }
+        await this.attachResumeCache(task);
+        if(task.retryAt)this.observe({event:'resume',stage:'download',url:task.rows[0].url,reason:task.retryAt>Date.now()?'waiting':'wait-ended'});
+        // Preserve legacy task waits, but permit verified local bytes to save.
+        if(task.retryAt>Date.now()&&task.rateLimitHost)await this.setRateLimit(task.rateLimitHost,task.retryAt);
         task.retryAt = null; task.rateLimitHost = null; task.pauseReason = null;
         for (let i = 0; i < items.length; i++) {
           const row = task.rows[i];
@@ -484,7 +497,8 @@ class GalleryTaskService {
         if (row.status === 'complete') continue;
         const host = new URL(row.url).host;
         const retryAt = Number((await this.rateLimits())[host]) || 0;
-        if (retryAt > Date.now()) { task.retryAt = retryAt; task.rateLimitHost = host; task.pauseReason = 'rate-limited'; this.pauseRequested = true; await this.save(task); break; }
+        const cachedForWait = retryAt>Date.now()?await this.cacheFor(task.cacheId,task.galleryUrl,task.id,'download').then(c=>c?.lookup(row.url,row.sourcePage)).catch(()=>null):null;
+        if (retryAt > Date.now() && !cachedForWait) { this.observe({event:'rate-block',stage:'download',url:row.url,retryAt,reason:'waiting'});task.retryAt = retryAt; task.rateLimitHost = host; task.pauseReason = 'rate-limited'; this.pauseRequested = true; await this.save(task); break; }
         if (await this.existingFile(directory, row.number)) {
           row.status = 'failed'; row.error ||= '已有同编号文件，未覆盖';
           await this.save(task); continue;
@@ -498,7 +512,7 @@ class GalleryTaskService {
           failed: task.rows.filter(item => item.status === 'failed').length,
           number: row.number
         }), task.galleryUrl, async entry => {
-          try { const cache = await this.cacheFor(task.cacheId, task.galleryUrl, task.id); return cache ? await cache.lookup(entry.url, entry.sourcePage) : null; }
+          try { const cache = await this.cacheFor(task.cacheId, task.galleryUrl, task.id,'download');const hit=cache?await cache.lookup(entry.url,entry.sourcePage):null;if(hit)this.observe({event:'cache-hit',stage:'download',url:entry.url,sourcePage:entry.sourcePage});return hit; }
           catch { return null; }
         }, task.network);
         try {

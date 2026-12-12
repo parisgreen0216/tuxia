@@ -54,6 +54,15 @@ test('正文重复结构优先于推荐图，选择状态与顺序由统一条�
   assert.ok(result.images.every(item=>item.url.includes('/body-')));
 });
 
+test('推荐图先出现且与正文同CDN时，不得用页面首图代替相册正文',()=>{
+ const html=`<title>冬装相册 | Page 1/3</title><div class="fullcontent">
+ <ul class="popular-posts">${Array.from({length:12},(_,i)=>`<li><a href="/other-album/${i}"><img src="https://cdn.example/recommend-${i}.jpg"></a></li>`).join('')}</ul>
+ <div class="video_block"><div class="contentme">${Array.from({length:12},(_,i)=>`<a href="https://cdn.example/body-${i}.jpg"><img src="https://cdn.example/body-${i}.jpg?w=640"></a>`).join('')}</div></div></div>`;
+ const doc=parser.parseFromString(html,'text/html');assert.match(doc.querySelector('img').src,/recommend-/);
+ const result=analyzeGalleryPage(html,base,{parser});assert.equal(result.images.length,12);assert.equal(result.confidence,'high');
+ assert.ok(result.images.every(i=>i.url.includes('/body-')));assert.ok(result.images.every(i=>!i.url.includes('/recommend-')));
+});
+
 test('data-full、srcset、picture/source与图片父链接进入同一候选集',()=>{
   const html=`<article class="photo-content"><div class="gallery">
     ${Array.from({length:4},(_,i)=>`<a href="/large/${i+1}.jpg"><picture><source srcset="/sizes/${i+1}-large.webp 2000w"><img src="/thumb/${i+1}.webp" data-full="/full/${i+1}.jpg" data-original="/original/${i+1}.jpg"></picture></a>`).join('')}

@@ -2,6 +2,8 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const sharp = require('sharp');
+// Task-owned root plus exact source identity; never coalesce across cache owners.
+const pendingOriginals = new Map();
 
 async function decodeFully(input) {
   const stream = sharp(input, { failOn: 'error', limitInputPixels: 100000000, animated: true }).raw();
@@ -21,6 +23,7 @@ class ContentCache {
     this.setRateLimit = options.setRateLimit || (async (host, until) => this.retryAt.set(host, until));
     this.active = false;
     this.controller = null;
+    this.observe = options.observe || (() => {});
   }
 
   cancel() { this.controller?.abort(); }
@@ -50,6 +53,19 @@ class ContentCache {
   }
 
   async get(url, sourcePage = null, {signal} = {}) {
+    const key = JSON.stringify([this.root, url, sourcePage]);
+    if (signal?.aborted) throw Object.assign(new Error('内容读取已取消'), {name:'AbortError'});
+    if (pendingOriginals.has(key)) {
+      this.observe({event:'joined',url,sourcePage});
+      return pendingOriginals.get(key);
+    }
+    const operation = this.readOriginal(url, sourcePage, {signal});
+    pendingOriginals.set(key, operation);
+    try { return await operation; }
+    finally { if (pendingOriginals.get(key) === operation) pendingOriginals.delete(key); }
+  }
+
+  async readOriginal(url, sourcePage = null, {signal} = {}) {
     if(signal?.aborted)throw Object.assign(new Error('内容读取已取消'),{name:'AbortError'});
     if (this.active) throw new Error('内容校验正在进行');
     const parsed = new URL(url);
@@ -65,7 +81,7 @@ class ContentCache {
     const meta = path.join(this.root, `${key}.json`);
     await fs.mkdir(this.root, { recursive: true });
     const cached = await this.lookup(parsed.href, referer);
-    if (cached) return cached;
+    if (cached) { this.observe({event:'cache-hit',url,sourcePage}); return cached; }
     const retryAt = Number((await this.rateLimits())[parsed.host]) || 0;
     if (Date.now() < retryAt) return { ok: false, code: 'rate-limited', retryAt };
     const space = await fs.statfs(this.root);
@@ -88,6 +104,7 @@ class ContentCache {
         await this.setRateLimit(parsed.host, until);
         return { ok: false, code: 'rate-limited', retryAt: until };
       }
+      if(response.status===206||response.headers.has('content-range')){await response.body?.cancel();throw new Error('服务器仅返回部分图片，未建立原图缓存');}
       if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
       const handle = await fs.open(temporary, 'wx');
       let length = 0; const digest = crypto.createHash('sha256');

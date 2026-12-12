@@ -9,6 +9,7 @@ app.setName("tuxia");
 const { BrowserModeController } = require("./browser-mode.cjs");
 const { BrowserSessionNetwork,sessionError,retryDelay } = require('./browser-session-network.cjs');
 const { BrowserPreview } = require('./browser-preview.cjs');
+const { ImageRequestDiagnostics } = require('./image-request-diagnostics.cjs');
 const { ComicBookService } = require("./comic-book-service.cjs");
 const { ComicInspector } = require("./comic-inspector.cjs");
 const { ChapterVariants } = require("./chapter-variants.cjs");
@@ -85,6 +86,7 @@ async function persistSettings() {
 const downloadManager = new DownloadManager({
   concurrency: 4,
   maxAttempts: 3,
+  fetchImpl:(...args)=>galleryImageFetch(null,null,'download')(...args),
   onProgress: (progress) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send("downloads:progress", progress);
@@ -92,17 +94,36 @@ const downloadManager = new DownloadManager({
   }
 });
 
+const imageDiagnostics=new ImageRequestDiagnostics();
+const blockedImageHosts=new Set();
+// One guard around the existing transports, using the existing persistent waits.
+function galleryImageFetch(galleryUrl,network,stage='download') {
+  const browser=network?.type==='browser-session',special=gallery8sePageUrl(galleryUrl);
+  const fetchImpl=browser?async(value,options)=>browserSessionNetwork.fetchFor(network,galleryUrl,{stage,diagnosticContext:await galleryTaskService.cacheContext(galleryUrl,network)})(value,options):special?create8seFetch(session.fromPartition('persist:tuxia-browser')):browserSessionNetwork.fetchPublic({stage});
+  return async(value,options={})=>{
+    let current=new URL(value).href;
+    for(let hop=0;hop<=5;hop++){
+      try{await browserSessionNetwork.waitAllowed(current);}catch(error){blockedImageHosts.add(new URL(current).host);imageDiagnostics.record({event:'rate-block',stage,url:current,retryAt:error.retryAt,reason:'waiting'});throw error;}
+      if(blockedImageHosts.delete(new URL(current).host))imageDiagnostics.record({event:'resume',stage,url:current,reason:'wait-ended'});
+      const sourcePage=options.headers?.Referer||galleryUrl;
+      if(special)imageDiagnostics.record({event:'request',stage,url:current,sourcePage});
+      const response=await fetchImpl(current,{...options,redirect:browser||special?options.redirect:'manual'});
+      if(special)imageDiagnostics.record({event:'response',stage,url:current,sourcePage,status:response.status,retryAfter:response.headers.get('retry-after')});
+      if(response.status===429){const raw=response.headers.get('retry-after'),retryAt=Date.now()+retryDelay(raw),host=new URL(response.finalUrl||current).host;await galleryTaskService.setRateLimit(host,retryAt);imageDiagnostics.record({event:'rate-limit',stage,url:response.finalUrl||current,status:429,retryAfter:raw,retryAt,reason:raw?'retry-after':'default-wait'});await response.body?.cancel();}
+      return response;
+    }
+  };
+}
 const galleryTaskService = new GalleryTaskService({
+  observe:event=>imageDiagnostics.record(event),
   networkFor: source=>browserSessionNetwork.forSource(source),
-  managerFactory: (onProgress, galleryUrl, resolveCached, network) => new DownloadManager({
+  managerFactory: (onProgress, galleryUrl, resolveCached, network, stage='download') => new DownloadManager({
     concurrency: 1, maxAttempts: 3, stopOnRateLimit: true, onProgress, detectActualExtension: galleryActualExtension,
     resolveCached,
-    fetchImpl: network?.type==='browser-session' ? browserSessionNetwork.fetchFor(network,galleryUrl) : gallery8sePageUrl(galleryUrl)
-      ? (url, options) => create8seFetch(session.fromPartition("persist:tuxia-browser"))(url, options)
-      : globalThis.fetch
+    fetchImpl: galleryImageFetch(galleryUrl,network,stage)
   }),
   cacheContext: async (galleryUrl,network) => {
-    if (network?.type!=='browser-session'&&!gallery8sePageUrl(galleryUrl)) return 'node-global-fetch-v1';
+    if (network?.type!=='browser-session'&&!gallery8sePageUrl(galleryUrl)) return 'public-session-fetch-v1:'+crypto.createHash('sha256').update(session.fromPartition('persist:tuxia-browser').getUserAgent()).digest('hex');
     const browserSession = session.fromPartition('persist:tuxia-browser');
     return sessionCacheContext(browserSession,galleryUrl);
   },
@@ -111,8 +132,16 @@ const galleryTaskService = new GalleryTaskService({
 } });
 
 const browserSessionNetwork=new BrowserSessionNetwork({
+  observe:event=>imageDiagnostics.record(event),
   getSession:()=>session.fromPartition('persist:tuxia-browser'),
   rateLimits:()=>galleryTaskService.rateLimits(),setRateLimit:(host,until)=>galleryTaskService.setRateLimit(host,until)
+});
+// Ordinary galleries use the same Chromium proxy route, without borrowing a
+// verified site's Cookie until that site has been explicitly authorized.
+const galleryPageFetcher=new PageFetcher({
+  userAgent:pageFetcher.userAgent,
+  onDiagnostic:event=>imageDiagnostics.record(event),
+  fetchImpl:(url,options)=>{const context=browserSessionNetwork.forSource(url);return context?browserSessionNetwork.fetchFor(context,url,{stage:'page'})(url,options):browserSessionNetwork.fetchPublic({stage:'page'})(url,options);}
 });
 const browserPreview=new BrowserPreview({network:browserSessionNetwork,gallery:galleryTaskService,
   notify:state=>{if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send('browser:preview-state',state);}});
@@ -207,12 +236,13 @@ const imageProbeService = new ImageProbeService({
   concurrency: 6,
   probeImpl:async(url,options)=>{
     const source=options.headers?.Referer,context=browserSessionNetwork.forSource(source);
-    if(!context)return require('probe-image-size')(url,options);
+    const cached=await browserPreview.cachedOriginal(url,source);
+    if(cached)return {width:cached.width,height:cached.height,type:cached.format==='jpeg'?'jpg':cached.format,length:cached.bytes};
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),options.timeout);
     let stream;
     try {
-      const response=await browserSessionNetwork.fetchFor(context,source)(url,{headers:options.headers,signal:controller.signal});
-      if(!response.ok)throw Object.assign(new Error(`图片尺寸请求返回HTTP ${response.status}`),{code:response.status===429?'rate-limited':'http-error'});
+      const response=await galleryImageFetch(source,context,'probe')(url,{headers:options.headers,signal:controller.signal});
+      if(!response.ok){await response.body?.cancel();throw Object.assign(new Error(`图片尺寸请求返回HTTP ${response.status}`),{code:response.status===429?'rate-limited':'http-error',status:response.status,retryAt:Number((await galleryTaskService.rateLimits())[new URL(url).host])||null});}
       stream=require('node:stream').Readable.fromWeb(response.body);
       return await require('probe-image-size')(stream);
     } finally {clearTimeout(timer);stream?.destroy();controller.abort();}
@@ -232,6 +262,8 @@ function errorResult(error) {
       message: error?.message || "操作失败",
       status: error?.status ?? null,
       retryAt: error?.retryAt ?? null,
+      phase: ['request','headers','body'].includes(error?.phase)?error.phase:null,
+      durationMs: Number.isSafeInteger(error?.durationMs)?error.durationMs:null,
       conflicts: error?.conflicts || []
     }
   };
@@ -535,7 +567,7 @@ function registerIpcHandlers() {
         throw Object.assign(new Error("网页读取请求来源无效"), { code: "forbidden" });
       }
       await browserSessionNetwork.waitAllowed(payload?.url);
-      return await pageFetcher.fetchHtml(payload?.url);
+      return await galleryPageFetcher.fetchHtml(payload?.url);
     } catch (error) {
       if(error?.code==='rate-limited'&&error?.status===429){error.retryAt=Date.now()+retryDelay(error.retryAfter);await galleryTaskService.setRateLimit(new URL(payload.url).host,error.retryAt);}
       console.error("[page-fetch]", error?.cause || error);
@@ -815,7 +847,7 @@ function registerIpcHandlers() {
       if (!currentDirectory) throw new Error("请先选择保存目录");
       const inspection = await describeDirectory(currentDirectory);
       if (!inspection.available) throw new Error("保存目录当前不可用");
-      await browserPreview.pause();try{return await galleryTaskService.start({ directory: currentDirectory,
+      await browserPreview.pause({abort:false});try{return await galleryTaskService.start({ directory: currentDirectory,
         galleryUrl: String(payload?.galleryUrl || ""), title: String(payload?.title || ""),
         startNumber: Number(payload?.startNumber), items: sanitizeItems(payload?.items), webpSaveMode, requestId: payload?.requestId, taskId: payload?.taskId || null, cacheId: payload?.cacheId || null });}finally{browserPreview.resume();}
     } catch (error) { return errorResult(error); }
@@ -823,7 +855,7 @@ function registerIpcHandlers() {
   ipcMain.handle('gallery-cache:prepare', async (event, payload) => {
     try {
       requireReaderSender(event);
-      await browserPreview.pause();try{return await galleryTaskService.prepareCache({ galleryUrl: String(payload?.galleryUrl || ''), items: sanitizeItems(payload?.items), cacheId: payload?.cacheId || null, similarity: payload?.similarity === true });}finally{browserPreview.resume();}
+      await browserPreview.pause({abort:false});try{return await galleryTaskService.prepareCache({ galleryUrl: String(payload?.galleryUrl || ''), items: sanitizeItems(payload?.items), cacheId: payload?.cacheId || null, similarity: payload?.similarity === true });}finally{browserPreview.resume();}
     } catch (error) { return errorResult(error); }
   });
   ipcMain.handle('gallery-cache:cancel', event => {
@@ -840,7 +872,7 @@ function registerIpcHandlers() {
     catch (error) { return errorResult(error); }
   });
   ipcMain.handle("gallery-download:resume", async (event, payload) => {
-    try { requireReaderSender(event); if (!currentDirectory) throw new Error('请先选择保存目录');await browserPreview.pause();try{return await galleryTaskService.resume(currentDirectory, String(payload?.taskId || ''), payload?.requestId);}finally{browserPreview.resume();} }
+    try { requireReaderSender(event); if (!currentDirectory) throw new Error('请先选择保存目录');await browserPreview.pause({abort:false});try{return await galleryTaskService.resume(currentDirectory, String(payload?.taskId || ''), payload?.requestId);}finally{browserPreview.resume();} }
     catch (error) { return errorResult(error); }
   });
   ipcMain.handle("gallery-download:cancel", async (event) => {
@@ -950,18 +982,22 @@ function createMainWindow() {
 }
 
 app.whenReady().then(async () => {
+  imageDiagnostics.file=path.join(app.getPath('userData'),'image-requests.jsonl');
   galleryTaskService.rateLimitPath = path.join(app.getPath('userData'), 'gallery-rate-limits.json');
   galleryTaskService.cacheRoot = path.join(app.getPath('userData'), 'gallery-content-cache');
   for(const target of [session.defaultSession,session.fromPartition('persist:tuxia-browser')]) {
     target.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(details,callback)=>{
       (async()=>{
         if(browserSessionNetwork.strictContents.has(details.webContentsId))await browserSessionNetwork.validateUrl(details.url,{resourceKind:details.resourceType==='image'?'image':['mainFrame','subFrame'].includes(details.resourceType)?'page':'resource'});
-        if(details.resourceType==='image')await browserSessionNetwork.waitAllowed(details.url);
+        // A known host wait also covers page-script fetch/XHR image loading.
+        await browserSessionNetwork.waitAllowed(details.url);
+        if(details.resourceType==='image')imageDiagnostics.record({event:'request',stage:'native-preview',url:details.url});
         callback({cancel:false});
       })().catch(()=>callback({cancel:true}));
     });
-    if(target===session.fromPartition('persist:tuxia-browser'))target.webRequest.onHeadersReceived({urls:['http://*/*','https://*/*']},(details,callback)=>{
-      if(details.statusCode===429){const key=Object.keys(details.responseHeaders||{}).find(k=>k.toLowerCase()==='retry-after');galleryTaskService.setRateLimit(new URL(details.url).host,Date.now()+retryDelay(details.responseHeaders?.[key]?.[0])).catch(()=>{});}
+    target.webRequest.onHeadersReceived({urls:['http://*/*','https://*/*']},(details,callback)=>{
+      if(details.resourceType==='image')imageDiagnostics.record({event:'response',stage:'native-preview',url:details.url,status:details.statusCode});
+      if(details.statusCode===429){const key=Object.keys(details.responseHeaders||{}).find(k=>k.toLowerCase()==='retry-after'),raw=details.responseHeaders?.[key]?.[0],retryAt=Date.now()+retryDelay(raw);galleryTaskService.setRateLimit(new URL(details.url).host,retryAt).catch(()=>{});imageDiagnostics.record({event:'rate-limit',stage:'native-preview',url:details.url,status:429,retryAfter:raw,retryAt,reason:raw?'retry-after':'default-wait'});}
       callback({});
     });
   }
@@ -994,5 +1030,6 @@ app.whenReady().then(async () => {
 app.on("window-all-closed", async () => {
   await browserPreview.clear();
   await galleryTaskService.abandonCandidates();
+  await imageDiagnostics.flush();
   if (process.platform !== "darwin") app.quit();
 });

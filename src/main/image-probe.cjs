@@ -39,7 +39,7 @@ class ImageProbeService {
         byteLength: Number.isFinite(result.length) ? result.length : null
       };
     } catch (error) {
-      return { ok: false, url, error: error?.message || "尺寸解析失败" };
+      return { ok: false, url, error: error?.message || "尺寸解析失败", code:error?.code||null, retryAt:error?.retryAt||null };
     }
   }
 

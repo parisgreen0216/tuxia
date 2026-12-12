@@ -19,6 +19,17 @@ async function createDirectory() {
   return fs.mkdtemp(path.join(os.tmpdir(), "tuxia-download-test-"));
 }
 
+test('明确的DNS及路由安全拒绝不连续重试，也不创建图片或改变预留编号',async()=>{
+ const directory=await createDirectory();
+ try{
+  for(const code of ['dns-verification-failed','proxy-route-unverified','forbidden','unsafe-url']){
+   let requests=0;const manager=new DownloadManager({maxAttempts:3,fetchImpl:async()=>{requests++;throw Object.assign(new Error('安全核验拒绝'),{code});}});
+   const result=await manager.start({directory,startNumber:25,items:[{url:'https://cdn.example/denied.jpg',format:'JPG'}]});
+   assert.equal(requests,1);assert.equal(result.successCount,0);assert.equal(result.failureCount,1);assert.deepEqual(await fs.readdir(directory),[]);
+  }
+ }finally{await fs.rm(directory,{recursive:true,force:true});}
+});
+
 async function createServer() {
   const attempts = new Map();
   const referers = new Map();

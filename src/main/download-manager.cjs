@@ -206,6 +206,9 @@ class DownloadManager {
         if (this.stopOnRateLimit && error?.code === "rate-limited") break;
         if (error?.code === "browser-verification") break;
         if (error?.code === "filename-conflict") break;
+        // Retrying the same denied route does not establish permission or make
+        // a failed safety decision safe. User/network changes require a retry.
+        if (["dns-verification-failed", "proxy-route-unverified", "forbidden", "unsafe-url"].includes(error?.code)) break;
         if (attempt < this.maxAttempts) {
           await new Promise((resolve) => setTimeout(resolve, attempt * 250));
         }

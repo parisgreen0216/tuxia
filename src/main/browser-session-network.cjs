@@ -10,20 +10,38 @@ function retryDelay(value,now=Date.now()) {
   return Math.max(1000,/^\d+$/.test(text)?Math.min(Number(text)*1000,Number.MAX_SAFE_INTEGER-now):Number.isFinite(date)?date-now:60000);
 }
 async function verifyPublicDns(host,browserSession) {
-  const records=[];let ttl=60;
-  for(const type of [1,28]) {
-    // Fixed public DNS endpoint, normal TLS and the existing Chromium proxy.
-    // Website cookies/headers are never sent to the resolver. No system DNS setting is changed.
-    const response=await browserSession.fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`,{headers:{Accept:'application/dns-json'},credentials:'omit',redirect:'error',signal:AbortSignal.timeout(10000)});
-    if(!response.ok)throw new Error('无法独立核对代理域名的公开DNS记录');
+  // Both families must finish at one resolver. Never combine partial answers
+  // from different resolvers or fall back after a negative/security decision.
+  let lastError;
+  for(const endpoint of ['https://cloudflare-dns.com/dns-query','https://dns.google/resolve']) {
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000);
+   try {
+    const settled=await Promise.allSettled([1,28].map(async type=>{
+    let response;
+    try{response=await browserSession.fetch(`${endpoint}?name=${encodeURIComponent(host)}&type=${type}`,{headers:{Accept:'application/dns-json'},credentials:'omit',cache:'no-store',redirect:'error',signal:controller.signal});}
+    catch(cause){throw Object.assign(new Error('公开DNS服务连接未完成',{cause}),{resolverUnavailable:true,code:controller.signal.aborted?'dns-resolver-timeout':'dns-resolver-unavailable'});}
+    if(!response.ok){await response.body?.cancel();throw Object.assign(new Error(`公开DNS服务返回 HTTP ${response.status}`),{resolverUnavailable:response.status>=500&&response.status<=599});}
     const reader=response.body.getReader(),chunks=[];let size=0;
-    try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>32768)throw new Error('DNS响应过大');chunks.push(Buffer.from(part.value));}}finally{await reader.cancel().catch(()=>{});}
+    try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>32768)throw new Error('DNS响应过大');chunks.push(Buffer.from(part.value));}}
+    catch(cause){if(controller.signal.aborted)throw Object.assign(new Error('公开DNS响应读取超时',{cause}),{resolverUnavailable:true,code:'dns-resolver-timeout'});throw cause;}
+    finally{await reader.cancel().catch(()=>{});}
     const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if(data.Status!==0||!data.Question?.some(q=>q.name.replace(/\.$/,'').toLowerCase()===host&&q.type===type))throw new Error('DNS结果不属于当前域名');
-    for(const row of data.Answer||[])if([1,28].includes(row.type)){records.push(row.data);ttl=Math.min(ttl,Number.isFinite(row.TTL)?row.TTL:0);}
+    if(data.Status!==0||data.TC===true||data.CD===true||!data.Question?.some(q=>typeof q.name==='string'&&q.name.replace(/\.$/,'').toLowerCase()===host&&q.type===type))throw new Error('DNS结果未完整通过当前域名核验');
+    const records=[];let ttl=60;
+    for(const row of data.Answer||[]) {
+      ttl=Math.min(ttl,Number.isFinite(row.TTL)?row.TTL:0);
+      if([1,28].includes(row.type)){if(!require('node:net').isIP(row.data)||privateAddress(row.data))throw new Error('域名未能确认仅指向公开地址，继续保持安全拦截');records.push(row.data);}
+    }
+    return {records,ttl};
+   }));
+   const errors=settled.filter(r=>r.status==='rejected').map(r=>r.reason);
+   if(errors.length){const denial=errors.find(e=>!e.resolverUnavailable);if(denial)throw denial;lastError=errors[0];continue;}
+   const answers=settled.map(r=>r.value),records=answers.flatMap(r=>r.records);
+   if(!records.length)throw new Error('域名没有可核验的公开地址，继续保持安全拦截');
+   return {records,until:Date.now()+Math.max(0,Math.min(...answers.map(r=>r.ttl)))*1000};
+   } finally{clearTimeout(timer);controller.abort();}
   }
-  if(!records.length||records.some(privateAddress))throw new Error('域名未能确认仅指向公开地址，继续保持安全拦截');
-  return {records,until:Date.now()+Math.max(0,ttl)*1000};
+  throw lastError;
 }
 async function validateSessionUrl(value,browserSession,dnsCache=new Map(),lookup,{resourceKind='resource'}={}) {
   const subject=resourceKind==='page'?'网页域名':resourceKind==='image'?'图片域名':'资源域名';
@@ -34,14 +52,18 @@ async function validateSessionUrl(value,browserSession,dnsCache=new Map(),lookup
     let entry=dnsCache.get(url.hostname);
     if(!entry||(!entry.then&&entry.until<=Date.now())) {
       entry=verifyPublicDns(url.hostname,browserSession);dnsCache.set(url.hostname,entry);
-      try{entry=await entry;dnsCache.set(url.hostname,entry);}catch(e){dnsCache.delete(url.hostname);throw e;}
+      try{entry=await entry;dnsCache.set(url.hostname,entry);}catch(e){
+        dnsCache.delete(url.hostname);
+        throw Object.assign(new Error(`${subject}的公开DNS安全核验${e?.code==='dns-resolver-timeout'||['TimeoutError','AbortError'].includes(e?.name)?'超时':'失败'}，尚未向目标发送请求。请检查代理或网络后重试；内网访问保护仍然开启。`,{cause:e}),{code:'dns-verification-failed'});
+      }
     } else entry=await entry;
     if(await browserSession.resolveProxy(url.href)!==route)throw refused(`${subject}核验期间代理路径发生变化，已停止请求，请稍后重试。`);
     return entry.records.length>0&&entry.records.every(address=>!privateAddress(address));
   }});
 }
 class BrowserSessionNetwork {
-  constructor({getSession,rateLimits,setRateLimit,validateUrl}) {
+  constructor({getSession,rateLimits,setRateLimit,validateUrl,observe=()=>{}}) {
+    this.observe=observe;
     this.getSession=getSession;this.rateLimits=rateLimits;this.setRateLimit=setRateLimit;this.dnsCache=new Map();
     this.validateUrl=validateUrl||((value,options)=>validateSessionUrl(value,getSession(),this.dnsCache,undefined,options));
     this.sources=new Set();this.verification=new Set();this.strictContents=new Set();
@@ -60,11 +82,15 @@ class BrowserSessionNetwork {
     const host=new URL(value).host,retryAt=Number((await this.rateLimits())[host])||0;
     if(retryAt>Date.now())throw Object.assign(new Error('网站请求过于频繁，等待时间未到，下载保持暂停'),{code:'rate-limited',retryAfterMs:retryAt-Date.now(),retryAt});
   }
-  fetchFor(context,source) {
-    this.validContext(context,source);
+  fetchPublic({stage='download'}={}) {
+    return (value,options={})=>this.fetchFor({type:'public-session',sourceOrigin:new URL(value).origin},options.headers?.Referer||value,{stage,anonymous:true,diagnosticContext:'public-session'})(value,options);
+  }
+  fetchFor(context,source,{stage='download',diagnosticContext=context.type,anonymous=false}={}) {
+    if(!anonymous)this.validContext(context,source);
+    else if(context.type!=='public-session')throw new Error('公开请求上下文无效');
     return async (value,options={})=>{
       const browserSession=this.getSession();let current=new URL(value).href;
-      if(this.verification.has(context.sourceOrigin))throw sessionError();
+      if(!anonymous&&this.verification.has(context.sourceOrigin))throw sessionError();
       const headers={};let referrer=source;
       for(const [key,item]of new Headers(options.headers||{})) {
         if(key==='referer')referrer=item;
@@ -73,11 +99,14 @@ class BrowserSessionNetwork {
       await this.validateUrl(referrer,{resourceKind:'page'});
       headers['User-Agent']=browserSession.getUserAgent();
       for(let n=0;n<=5;n++) {
-        await this.validateUrl(current,{resourceKind:/image\//i.test(headers.accept||'')?'image':'resource'});await this.waitAllowed(current);
+        await this.validateUrl(current,{resourceKind:/image\//i.test(headers.accept||'')?'image':stage==='page'?'page':'resource'});await this.waitAllowed(current);
         const referrerUrl=new URL(referrer);referrerUrl.hash='';
-        headers.Referer=referrerUrl.origin===new URL(current).origin?referrerUrl.href:referrerUrl.origin+'/';
+        if(!anonymous||options.headers?.Referer)headers.Referer=referrerUrl.origin===new URL(current).origin?referrerUrl.href:referrerUrl.origin+'/';
         if(options.signal?.aborted)throw Object.assign(new Error('请求已取消'),{name:'AbortError'});
-        const response=await browserSession.fetch(current,{method:'GET',headers,referrer,referrerPolicy:'strict-origin-when-cross-origin',credentials:'include',redirect:'manual',signal:options.signal});
+        const imageRequest=/image\//i.test(headers.accept||'');
+        if(imageRequest||stage==='page')this.observe({event:'request',stage,url:current,sourcePage:anonymous&&!options.headers?.Referer?null:referrer,context:diagnosticContext});
+        const response=await browserSession.fetch(current,{method:'GET',headers,...(!anonymous||options.headers?.Referer?{referrer,referrerPolicy:'strict-origin-when-cross-origin'}:{}),...(anonymous?{cache:'no-store'}:{}),credentials:anonymous?'omit':'include',redirect:'manual',signal:options.signal});
+        if(imageRequest||stage==='page')this.observe({event:'response',stage,url:current,status:response.status,retryAfter:response.headers.get('retry-after')});
         if(redirects.has(response.status)) {
           const location=response.headers.get('location');await response.body?.cancel();
           if(!location||n===5)throw new Error('浏览器会话请求重定向次数过多');
@@ -87,8 +116,8 @@ class BrowserSessionNetwork {
         Object.defineProperty(response,'finalUrl',{value:current});
         if(response.status===429)await this.setRateLimit(new URL(current).host,Date.now()+retryDelay(response.headers.get('retry-after')));
         const image=/image\//i.test(headers.accept||'');
-        if([401,403].includes(response.status)||(response.ok&&image&&/text\/html|application\/xhtml/i.test(response.headers.get('content-type')||''))) {
-          await response.body?.cancel();this.verification.add(context.sourceOrigin);throw sessionError();
+        if((!anonymous||image)&&([401,403].includes(response.status)||(response.ok&&image&&/text\/html|application\/xhtml/i.test(response.headers.get('content-type')||'')))) {
+          await response.body?.cancel();if(!anonymous)this.verification.add(context.sourceOrigin);throw sessionError();
         }
         return response;
       }

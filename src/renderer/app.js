@@ -108,7 +108,7 @@ async function configureBrowserPreviews(){
   const items=[...new Map(queue.getAll().flatMap(item=>(item.candidates?.length?item.candidates:[item]).map(candidate=>({url:candidate.url,sourcePage:item.sourcePage||currentSourceUrl}))).map(item=>[JSON.stringify([item.url,item.sourcePage]),item])).values()];
   const result=await window.tuxiaDesktop.registerBrowserPreviews({galleryUrl:currentSourceUrl,items});
   if(!result.ok)throw new Error(result.error?.message||'会话预览准备失败');
-  ui.setPreviewSources(result.sources,result.browserSession);
+  ui.setPreviewSources(result.sources,result.browserSession||result.cachedPreviews);
 }
 function chooseSavedTask(tasks, allowNew = false) {
   return new Promise(resolve => {
@@ -131,7 +131,9 @@ function chooseSavedTask(tasks, allowNew = false) {
 }
 
 async function resumeSavedTask(task) {
-  await resetBrowserPreviews();
+  // Keep validated candidate bytes pinned until the original task can adopt
+  // them. Clearing first would delete an unbound ordinary-preview cache.
+  ui.setPreviewSources();
   savedResumeTask = task;
   currentSourceUrl=task.galleryUrl;
   queue.replace([]); ui.clearDownloadResult(); ui.setGallerySummary(null); ui.render();
@@ -147,7 +149,7 @@ async function resumeSavedTask(task) {
     ui.setDirectory(await getDownloadDirectory());
     if (!pausedResult) { savedResumeTask = null; currentResult = result; ui.showComplete(result); ui.setGalleryTaskStatus(result); }
   } catch (error) { ui.showError(error?.message || '恢复任务失败'); }
-  finally { ui.setGalleryRunning(false); ui.setBusy(false); if (pausedResult) ui.showGalleryPaused(pausedResult); }
+  finally { await resetBrowserPreviews();ui.setGalleryRunning(false); ui.setBusy(false); if (pausedResult) ui.showGalleryPaused(pausedResult); }
 }
 let screenBeforeBrowser = "hero";
 const browserCaptures = new BrowserCaptureQueue();

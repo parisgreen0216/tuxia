@@ -164,3 +164,21 @@ function walk(directory) {
     return entry.isDirectory() ? walk(filename) : [filename];
   });
 }
+
+test('网页读取区分连接响应与正文超时，保留错误链和阶段记录',async()=>{
+ for(const phase of ['request','body']){
+  const events=[];
+  const fetcher=new PageFetcher({timeoutMs:30,onDiagnostic:e=>events.push(e),fetchImpl:async(url,{signal})=>{
+   if(phase==='request')return new Promise((resolve,reject)=>signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError',code:'ETIMEDOUT'})),{once:true}));
+   return new Response(new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('<html>partial'));signal.addEventListener('abort',()=>controller.error(Object.assign(new Error('aborted'),{code:'ETIMEDOUT'})),{once:true});}}),{headers:{'Content-Type':'text/html'}});
+  }});
+  await assert.rejects(fetcher.fetchHtml('https://example.org/'),e=>e.code==='request-timeout'&&e.phase===phase&&e.durationMs>=20&&!!e.cause);
+  assert.equal(events.length,1);assert.equal(events[0].phase,phase);
+ }
+});
+test('网页请求保留限流及安全停止原因，不伪装成连接失败',async()=>{
+ for(const code of ['rate-limited','browser-verification','proxy-route-unverified','dns-verification-failed','forbidden']){
+  const error=Object.assign(new Error('expected stop'),{code,retryAt:123456});
+  await assert.rejects(new PageFetcher({fetchImpl:async()=>{throw error}}).fetchHtml('https://example.org/'),e=>e===error&&e.code===code&&e.retryAt===123456);
+ }
+});

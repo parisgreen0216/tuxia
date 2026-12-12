@@ -94,15 +94,15 @@ export function createUI(queue) {
       previewByUrl.set(item.url,previewByUrl.has(item.url)?null:item.previewUrl);previewTargets.set(item.previewUrl,item.url);}
   }
   function imageSource(url,sourcePage=null,size='small') {
-    try { if ((blockedHosts.get(new URL(url).host) || 0) > Date.now()) return ''; } catch {}
     if(sessionPreviews){const target=previewSources.get(JSON.stringify([url,sourcePage]))||previewByUrl.get(url);return target?target+'?size='+size:'';}
+    try { if ((blockedHosts.get(new URL(url).host) || 0) > Date.now()) return ''; } catch {}
     return url;
   }
   function blockRateLimitedImages(host, retryAt) {
     if (!host || !Number.isFinite(retryAt)) return;
     blockedHosts.set(host, retryAt);
     for (const image of document.querySelectorAll('img[src]')) {
-      try { const raw=new URL(image.getAttribute('src'));const remote=raw.protocol==='tuxia-preview:'?previewTargets.get(raw.protocol+'//'+raw.host+raw.pathname):raw.href;if(remote&&new URL(remote).host===host) image.removeAttribute('src'); } catch {}
+      try { const raw=new URL(image.getAttribute('src'));if(raw.protocol==='tuxia-preview:')continue;if(raw.host===host)image.removeAttribute('src'); } catch {}
     }
   }
 
@@ -465,7 +465,8 @@ export function createUI(queue) {
       : forbidden ? "网站拒绝了普通抓取（HTTP 403）。请打开浏览器查看网页，确认是否需要验证或存在访问限制；能看到相册后再点击“识别整套”。"
         : error?.message || String(error || "页面读取失败");
     const details = elements.collectionFailure.querySelector("#collectionFailureDetails");
-    details.textContent = [error?.message, error?.code, error?.status && `HTTP ${error.status}`].filter(Boolean).join(" · ") || "暂无更多诊断信息";
+    const phaseLabel = { request: "连接及响应头", headers: "响应状态检查", body: "网页正文读取" }[error?.phase];
+    details.textContent = [error?.message, error?.code, error?.status && `HTTP ${error.status}`, phaseLabel && `阶段：${phaseLabel}`, Number.isFinite(error?.durationMs) && `耗时 ${(error.durationMs / 1000).toFixed(1)} 秒`].filter(Boolean).join(" · ") || "暂无更多诊断信息";
     elements.collectionFailure.classList.remove("hidden");
   }
   function hideCollectionFailure() { elements.collectionFailure.classList.add("hidden"); }

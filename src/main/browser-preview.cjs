@@ -10,7 +10,7 @@ class BrowserPreview {
     this.registration=Promise.resolve();
     this.scope=null;
   }
-  async pause(){this.paused++;for(const controller of this.controllers)controller.abort();await Promise.allSettled([...this.inflight.values()]);}
+  async pause({abort=true}={}){this.paused++;if(abort)for(const controller of this.controllers)controller.abort();await Promise.allSettled([...this.inflight.values()]);}
   resume(){this.paused=Math.max(0,this.paused-1);}
   enqueue(action){const operation=this.registration.catch(()=>{}).then(action);this.registration=operation;return operation;}
   clear(){return this.enqueue(()=>this.clearNow());}
@@ -22,9 +22,9 @@ class BrowserPreview {
   }
   register(galleryUrl,items){return this.enqueue(()=>this.registerNow(galleryUrl,items));}
   async registerNow(galleryUrl,items){
-    const context=this.network.forSource(galleryUrl);if(!context){await this.clearNow();return {browserSession:false,sources:[]};}
+    const context=this.network.forSource(galleryUrl);
     const normalized=items.map(item=>({url:item.url,sourcePage:item.sourcePage||galleryUrl}));
-    try{for(const item of normalized)this.network.validContext(context,item.sourcePage);}catch(error){await this.clearNow();throw error;}
+    try{if(context)for(const item of normalized)this.network.validContext(context,item.sourcePage);}catch(error){await this.clearNow();throw error;}
     const fingerprint=await this.gallery.cacheContext(galleryUrl,context);
     const same=this.scope&&new URL(this.scope.galleryUrl).origin===new URL(galleryUrl).origin&&this.scope.fingerprint===fingerprint;
     if(!same)await this.clearNow();
@@ -37,7 +37,18 @@ class BrowserPreview {
       return {...item,previewUrl:`tuxia-preview://image/${token}`};
     });
     for(const token of this.entries.keys())if(!retained.has(token)){this.entries.delete(token);this.failures.delete(token);for(const size of ['small','large']){const key=token+':'+size,bytes=this.memory.get(key);if(bytes){this.memoryBytes-=bytes.length;this.memory.delete(key);}}}
-    this.scope={galleryUrl,fingerprint};return {browserSession:true,sources};
+    this.scope={galleryUrl,fingerprint};return {browserSession:!!context,cachedPreviews:true,sources};
+  }
+  async cachedOriginal(url,sourcePage) {
+    const item=[...this.entries.values()].find(i=>i.url===url&&i.sourcePage===sourcePage);
+    if(!item)return null;
+    if(await this.gallery.cacheContext(item.galleryUrl,item.context)!==item.fingerprint)throw Object.assign(new Error('会话已变化，请重新采集'),{code:'browser-verification'});
+    const pending=this.originals.get(JSON.stringify([item.cacheId,url,sourcePage]));
+    if(pending)await pending.catch(()=>{});
+    const cache=await this.gallery.cacheFor(item.cacheId,item.galleryUrl,null,'probe');
+    const cached=cache?await cache.lookup(url,sourcePage):null;
+    if(cached)this.gallery.observe({event:'cache-hit',stage:'probe',url,sourcePage});
+    return cached;
   }
   async image(token,size){
     if(!['small','large'].includes(size))throw new Error('无效预览尺寸');
